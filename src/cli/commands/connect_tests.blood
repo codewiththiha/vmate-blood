@@ -204,7 +204,7 @@ test "queue: explicit config first, stored successes as fallbacks" {
 }
 
 test "run: empty history message without filter" {
-    provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
+    provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, vmate_blood.core.connect.host.ConnectHost.Quiet, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         let settings = test_settings("/tmp/vmateb-conn-empty.db".clone(), vmate_blood.core.filter.new())
         let outcome = run(settings, connect_args(), 0u64)
         match outcome {
@@ -217,7 +217,7 @@ test "run: empty history message without filter" {
 }
 
 test "run: empty history message with filter suggests the flag" {
-    provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
+    provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, vmate_blood.core.connect.host.ConnectHost.Quiet, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         let settings = test_settings("/tmp/vmateb-conn-empty.db".clone(), jp_filter())
         let outcome = run(settings, connect_args(), 0u64)
         match outcome {

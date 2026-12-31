@@ -215,7 +215,7 @@ fn session(uuid: str, watcher: Option<std.sys.SignalWatcher>) -> Result<(), str>
 
 /// `vmate-cli managed <uuid>`: refuse off Linux, validate, then run the
 /// owned session with confirmed teardown.
-pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Stdio, terminal.HostSys } {
+pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Fs, terminal.HostSys, vmate_blood.core.connect.host.ConnectHost } {
     match std.os.target() {
         .Linux => {}
         _ => { return .Err("managed requires Linux NetworkManager; raw connect remains available") }
@@ -245,8 +245,8 @@ pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { st
         .Ok(false) => {}
     }
     if vmate_blood.cli.ui.term.interactive() {
-        let (state, phase) = vmate_blood.cli.ui.connect.open_state("".clone(), false)
-        provide { vmate_blood.cli.ui.connect.ConnectTui(state, phase) } {
+        let (state, host, scr, rt) = vmate_blood.cli.ui.connect.open_state("".clone(), false)
+        let branch_outcome = provide { vmate_blood.cli.ui.connect.ConnectTui(state, host, scr, rt) } {
             let watcher: Option<std.sys.SignalWatcher> = match vmate_blood.core.system.signal.open_shutdown_watcher() {
                 .Ok(opened) => .Some(opened)
                 .Err(_) => .None
@@ -271,14 +271,26 @@ pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { st
             }
             vmate_blood.core.connect.host.ConnectHost.finish()
             match result {
-                .Err(message) => { return .Err(message.clone()) }
-                .Ok(()) => {}
+                .Err(message) => .Err(message.clone())
+                .Ok(()) => {
+                    if !closed {
+                        .Err("NetworkManager did not confirm VPN teardown".clone())
+                    } else {
+                        .Ok(())
+                    }
+                }
             }
-            if !closed {
-                return .Err("NetworkManager did not confirm VPN teardown")
-            }
-            .Ok(())
         }
+        std.sync.Shared.release_mutex_with(move state) { move st => { let _ = st } }
+        std.sync.Shared.release_mutex_with(move host) { move ho => {
+            match move ho {
+                .Some(h) => { let _ = terminal.Host.close(move h) }
+                .None => { }
+            }
+        } }
+        std.sync.Shared.release_mutex_with(move scr) { move so => { let _ = so } }
+        std.sync.Shared.release_mutex_with(move rt) { move v => { let _ = v } }
+        branch_outcome
     } else {
         provide { vmate_blood.cli.commands.connect.ConsoleHost(false) } {
             let watcher: Option<std.sys.SignalWatcher> = match vmate_blood.core.system.signal.open_shutdown_watcher() {

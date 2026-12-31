@@ -210,6 +210,7 @@ pub fn run_session(
     std.sys.Signals,
     std.sys.Stdio,
     std.tasks.Tasks,
+    vmate_blood.core.connect.host.ConnectHost,
     vmate_blood.core.system.killer.ProcessKiller,
     vmate_blood.core.system.killer.ProcessRegistry,
     terminal.HostSys,
@@ -224,10 +225,20 @@ pub fn run_session(
     let use_tui = !no_interactive && vmate_blood.cli.ui.term.interactive()
     let outcome = if use_tui {
         let filter_text = vmate_blood.core.filter.display(settings.filter)
-        let (state, phase) = vmate_blood.cli.ui.connect.open_state(filter_text, verbose > 0u64)
-        provide { vmate_blood.cli.ui.connect.ConnectTui(state, phase) } {
+        let (state, host, scr, rt) = vmate_blood.cli.ui.connect.open_state(filter_text, verbose > 0u64)
+        let session_outcome = provide { vmate_blood.cli.ui.connect.ConnectTui(state, host, scr, rt) } {
             vmate_blood.core.connect.service.run(move queue, options, cell, settings.openvpn_bin.clone(), token, watcher)
         }
+        std.sync.Shared.release_mutex_with(move state) { move st => { let _ = st } }
+        std.sync.Shared.release_mutex_with(move host) { move ho => {
+            match move ho {
+                .Some(h) => { let _ = terminal.Host.close(move h) }
+                .None => { }
+            }
+        } }
+        std.sync.Shared.release_mutex_with(move scr) { move so => { let _ = so } }
+        std.sync.Shared.release_mutex_with(move rt) { move v => { let _ = v } }
+        session_outcome
     } else {
         provide { ConsoleHost(verbose > 0u64) } {
             vmate_blood.core.connect.service.run(move queue, options, cell, settings.openvpn_bin.clone(), token, watcher)
@@ -257,6 +268,7 @@ pub fn run(
     std.tasks.Tasks,
     terminal.HostSys,
     http.Client,
+    vmate_blood.core.connect.host.ConnectHost,
     vmate_blood.core.system.killer.ProcessKiller,
     vmate_blood.core.system.killer.ProcessRegistry,
 } {

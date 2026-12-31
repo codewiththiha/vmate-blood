@@ -51,7 +51,7 @@ pub fn command_label(command: UserCommand) -> str {
 /// text and polls for a user command without blocking. The CLI layer
 /// provides the interactive terminal host or the plain reporting host;
 /// tests provide scripted ones.
-pub shareable service ConnectHost default ConnectHost.Quiet {
+pub service ConnectHost default ConnectHost.Quiet {
     /// Render a state change.
     fn status(status: vmate_blood.core.connect.state.ConnectionStatus);
     /// Show a transient message.

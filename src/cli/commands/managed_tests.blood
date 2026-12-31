@@ -29,7 +29,7 @@ test "listing: the uuid line matches after trimming" {
 }
 
 test "run: refuses off Linux before touching nmcli" {
-    provide { std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Fixed, std.sys.Signals.Live, std.sys.Stdio.Capture } {
+    provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, vmate_blood.core.connect.host.ConnectHost.Quiet, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Fixed, std.sys.Signals.Live, std.sys.Stdio.Capture } {
         let args = vmate_blood.cli.args.ManagedArgs { uuid: "01234567-89ab-cdef-0123-456789abcdef".clone() }
         let outcome = run(args)
         match outcome {

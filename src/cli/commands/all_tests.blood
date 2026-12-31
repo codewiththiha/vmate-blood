@@ -97,7 +97,7 @@ fn seed(dir: str, name: str) needs { std.sys.Fs, std.test.Asserts } {
 }
 
 test "save-defaults: persists both scan and connect flags" {
-    provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, AllFakeTester, vmate_blood.core.scan.report.ScanProgress.Silent, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
+    provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, vmate_blood.core.connect.host.ConnectHost.Quiet, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, AllFakeTester, vmate_blood.core.scan.report.ScanProgress.Silent, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         let settings = test_settings("/tmp/vmateb-all-save.db".clone(), vmate_blood.core.filter.new(), true)
         let scan = vmate_blood.cli.args.ScanArgs {
             dir: .None
@@ -138,7 +138,7 @@ test "save-defaults: persists both scan and connect flags" {
 }
 
 test "no-connect: stops after the scan report" {
-    provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, AllFakeTester, vmate_blood.core.scan.report.ScanProgress.Silent, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
+    provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, vmate_blood.core.connect.host.ConnectHost.Quiet, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, AllFakeTester, vmate_blood.core.scan.report.ScanProgress.Silent, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         seed("/tmp/vmateb-all-nc".clone(), "jp_one.ovpn".clone())
         let settings = test_settings("/tmp/vmateb-all-nc.db".clone(), vmate_blood.core.filter.new(), false)
         let args = vmate_blood.cli.args.AllArgs {
@@ -159,7 +159,7 @@ test "no-connect: stops after the scan report" {
 }
 
 test "empty matches: ends with the no-match message" {
-    provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, AllFakeTester, vmate_blood.core.scan.report.ScanProgress.Silent, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
+    provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, vmate_blood.core.connect.host.ConnectHost.Quiet, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, AllFakeTester, vmate_blood.core.scan.report.ScanProgress.Silent, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         seed("/tmp/vmateb-all-empty".clone(), "jp_fail.ovpn".clone())
         let settings = test_settings("/tmp/vmateb-all-empty.db".clone(), jp_filter(), false)
         let args = vmate_blood.cli.args.AllArgs {

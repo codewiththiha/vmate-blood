@@ -1,0 +1,145 @@
+/// Tests for `vmate_blood.cli.ui.connect`: the pure status/transient/log
+/// model transitions, snapshot derivation (state line, config, uptime,
+/// transient TTL), the painted frame via TestApp, and a headless
+/// `draw_now` over the cell set. Mirrors the Rust `ui::connect` host.
+/// The clock is explicit (`now_ns` arguments), so TTL tests are exact.
+namespace vmate_blood.cli.ui.connect
+
+/// A status report for `country` at `path` (empty country: no candidate).
+fn report(connected: bool, path: str, country: str, message: str) -> vmate_blood.core.connect.state.ConnectionStatus {
+    let candidate = if country.is_empty() {
+        .None
+    } else {
+        .Some(vmate_blood.core.connect.queue.Candidate { id: 1i64, path: path.clone(), country: country.clone() })
+    }
+    vmate_blood.core.connect.state.ConnectionStatus {
+        connected: connected
+        candidate: candidate
+        message: message.clone()
+        filter: "".clone()
+    }
+}
+
+/// Release every headless cell, closing a host if one is present.
+fn release_all(move state: std.sync.Shared<std.sync.Mutex<ConnectState>>, move host: std.sync.Shared<std.sync.Mutex<Option<terminal.Host>>>, move scr: std.sync.Shared<std.sync.Mutex<Option<terminal.Screen>>>, move rt: std.sync.Shared<std.sync.Mutex<tui.Runtime<u8>>>) needs { std.os.ExitCleanup, std.os.Libc, terminal.HostSys } {
+    std.sync.Shared.release_mutex_with(move state) { move st => { let _ = st } }
+    std.sync.Shared.release_mutex_with(move host) { move ho => {
+        match move ho {
+            .Some(h) => { let _ = terminal.Host.close(move h) }
+            .None => { }
+        }
+    } }
+    std.sync.Shared.release_mutex_with(move scr) { move so => { let _ = so } }
+    std.sync.Shared.release_mutex_with(move rt) { move v => { let _ = v } }
+}
+
+test "connect uptime: formats HH:MM:SS" {
+    assert format_uptime(0u64) == "00:00:00"
+    assert format_uptime(65000000000u64) == "00:01:05"
+    assert format_uptime(3661000000000u64) == "01:01:01"
+    assert format_uptime(360000000000000u64) == "100:00:00"
+}
+
+test "connect snapshot: initial connecting frame" {
+    let st = new_state("JP,US".clone(), false)
+    let snap = snapshot(mut st, 5000000000u64)
+    assert snap.state_line == "Connecting: -"
+    assert snap.state_color == 3u8
+    assert snap.config_line == "Config : -"
+    assert snap.uptime_line == "Uptime : 00:00:00"
+    assert snap.filter_line == "Filter : JP,US"
+    assert snap.message == ""
+    assert !snap.verbose
+    assert snap.log_lines.len() == 0u64
+}
+
+test "connect status: connected shows country, file, and uptime" {
+    let st = new_state("".clone(), false)
+    apply_status(mut st, report(true, "/tmp/jp_one.ovpn".clone(), "JP".clone(), "ok".clone()), 1000000000u64)
+    let snap = snapshot(mut st, 3000000000u64)
+    assert snap.state_line == "Connected: JP"
+    assert snap.state_color == 2u8
+    assert snap.config_line == "Config : jp_one.ovpn"
+    assert snap.uptime_line == "Uptime : 00:00:02"
+    assert snap.message == "Connected successfully to JP"
+    let later = snapshot(mut st, 66000000000u64)
+    assert later.uptime_line == "Uptime : 00:01:05"
+    assert later.message == ""
+}
+
+test "connect status: disconnect drops the connected transient" {
+    let st = new_state("".clone(), false)
+    apply_status(mut st, report(true, "/tmp/jp_one.ovpn".clone(), "JP".clone(), "ok".clone()), 1000000000u64)
+    apply_status(mut st, report(false, "/tmp/jp_one.ovpn".clone(), "JP".clone(), "retrying".clone()), 2000000000u64)
+    let snap = snapshot(mut st, 2500000000u64)
+    assert snap.state_line == "Connecting: JP"
+    assert snap.message == "retrying"
+    assert snap.uptime_line == "Uptime : 00:00:00"
+}
+
+test "connect notify: overlay wins, expiry falls back by state" {
+    let st = new_state("".clone(), false)
+    apply_status(mut st, report(true, "/tmp/jp_one.ovpn".clone(), "JP".clone(), "ok".clone()), 1000000000u64)
+    apply_notify(mut st, "copied".clone(), 2000000000u64)
+    let snap = snapshot(mut st, 3000000000u64)
+    assert snap.message == "copied"
+    let expired = snapshot(mut st, 6000000000u64)
+    assert expired.message == ""
+    let st2 = new_state("".clone(), false)
+    apply_notify(mut st2, "still trying".clone(), 1000000000u64)
+    let expired2 = snapshot(mut st2, 6000000000u64)
+    assert expired2.message == "still trying"
+}
+
+test "connect log: ring keeps the newest 200 lines" {
+    let st = new_state("".clone(), true)
+    let i = 0u64
+    while i < 205u64 {
+        apply_log(mut st, "line$i")
+        i = i + 1u64
+    }
+    let snap = snapshot(mut st, 1000000000u64)
+    assert snap.verbose
+    assert snap.log_lines.len() == 200u64
+    assert snap.log_lines[0u64] == "line5"
+    assert snap.log_lines[199u64] == "line204"
+}
+
+test "connect log: hidden unless verbose" {
+    let st = new_state("".clone(), false)
+    apply_log(mut st, "hello".clone())
+    let snap = snapshot(mut st, 1000000000u64)
+    assert snap.log_lines.len() == 0u64
+}
+
+test "connect draw: frame carries state, config, and footer" {
+    provide { std.sys.Env.Empty, std.sys.MemFs, std.sys.Stdio.Capture } {
+        let st = new_state("".clone(), false)
+        apply_status(mut st, report(true, "/tmp/jp_one.ovpn".clone(), "JP".clone(), "ok".clone()), 1000000000u64)
+        let snap = snapshot(mut st, 2000000000u64)
+        let app: tui.TestApp<u8> = tui.TestApp.new<u8>(48u16, 12u16)
+        app.draw() { v =>
+            paint(snap, mut v)
+        }
+        assert app.row(0u64) == "Connected: JP"
+        assert app.contains("jp_one.ovpn")
+        assert app.contains("Uptime : 00:00:01")
+        assert app.contains("[q]")
+    }
+}
+
+test "connect headless: draw_now paints into the runtime cell" {
+    provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys } {
+        let (state, host, scr, rt) = headless_state("".clone(), false)
+        std.sync.Shared.with_mutex<ConnectState, ()>(state, |mut st: ConnectState| {
+            apply_status(mut st, report(true, "/tmp/jp_one.ovpn".clone(), "JP".clone(), "ok".clone()), 1000000000u64)
+        })
+        draw_now(state, host, scr, rt)
+        let snap = std.sync.Shared.with_mutex<ConnectState, PaintSnap>(state, |mut st: ConnectState| {
+            snapshot(mut st, 2000000000u64)
+        })
+        assert snap.state_line == "Connected: JP"
+        assert snap.message == "Connected successfully to JP"
+        release_all(move state, move host, move scr, move rt)
+    }
+}

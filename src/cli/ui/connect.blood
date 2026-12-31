@@ -5,8 +5,9 @@
 /// log pane, and the key footer, while polling the terminal for user
 /// commands on a 100 ms tick. The model updates are pure functions over
 /// the state cell so headless tests can drive every transition; the
-/// linear terminal host and runtime live in a phase cell, taken out for
-/// each render/poll and put back, mirroring the original's ownership.
+/// linear terminal host, screen, and runtime live in their own cells,
+/// locked per render/poll and borrowed by the layer, mirroring the
+/// original's ownership.
 namespace vmate_blood.cli.ui.connect
 
 /// How long transient messages stay visible (the Rust `MESSAGE_TTL`).
@@ -25,6 +26,7 @@ pub fn log_cap() -> u64 {
 }
 
 /// Which kind of transient overlay is showing, if any.
+@derive(Eq)
 pub enum TransientKind {
     /// No overlay; the status message (or nothing) shows.
     None
@@ -46,13 +48,6 @@ pub struct ConnectState {
     filter: str
     log: Vec<str>
     finished: bool
-}
-
-/// The linear terminal resources, taken out per render/poll and returned.
-pub struct Phase {
-    host: Option<terminal.Host>
-    scr: Option<terminal.Screen>
-    rt: Option<tui.Runtime<u8>>
 }
 
 /// A render-ready snapshot of the state (all derived text resolved).
@@ -97,7 +92,7 @@ fn initial_status() -> vmate_blood.core.connect.state.ConnectionStatus {
 }
 
 /// A fresh state cell for tests and for `open_state` to fill with a host.
-pub fn new_state(filter: str, verbose: bool) -> ConnectState {
+pub fn new_state(move filter: str, verbose: bool) -> ConnectState {
     ConnectState {
         status: initial_status()
         connected_since_ns: 0u64
@@ -169,7 +164,7 @@ pub fn snapshot(mut st: ConnectState, now_ns: u64) -> PaintSnap {
 }
 
 /// Apply a service status report, mirroring the Rust state transitions.
-pub fn apply_status(mut st: ConnectState, status: vmate_blood.core.connect.state.ConnectionStatus, now_ns: u64) {
+pub fn apply_status(mut st: ConnectState, move status: vmate_blood.core.connect.state.ConnectionStatus, now_ns: u64) {
     if status.connected && !st.has_connected_since {
         st.connected_since_ns = now_ns
         st.has_connected_since = true
@@ -193,16 +188,16 @@ pub fn apply_status(mut st: ConnectState, status: vmate_blood.core.connect.state
 pub fn apply_notify(mut st: ConnectState, message: str, now_ns: u64) {
     st.status.message = message.clone()
     st.transient_kind = .Notice
-    st.transient_text = message
+    st.transient_text = message.clone()
     st.transient_shown_ns = now_ns
 }
 
 /// Append a verbose log line, dropping the oldest past the 200-line ring.
 pub fn apply_log(mut st: ConnectState, line: str) {
-    st.log.push(line)
+    st.log.push(line.clone())
     if st.log.len() > log_cap() {
         let out = Vec.new<str>()
-        let mut index = st.log.len() - log_cap()
+        let index = st.log.len() - log_cap()
         while index < st.log.len() {
             match st.log.get_cloned(index) {
                 .Some(kept) => { out.push(kept) }
@@ -283,9 +278,10 @@ fn env_caps() -> terminal.Caps needs { std.sys.Env } {
 
 /// Open the real terminal host, runtime, and state for a session.
 ///
-/// The returned phase owns the linear host; the caller provides the
-/// `ConnectTui` layer over both cells and the host draws immediately.
-pub fn open_state(filter: str, verbose: bool) -> (std.sync.Shared<std.sync.Mutex<ConnectState>>, std.sync.Shared<std.sync.Mutex<Phase>>) needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, terminal.HostSys } {
+/// Returns the model cell, the host cell, the screen cell, and the
+/// runtime cell; the caller provides the `ConnectTui` layer over them.
+/// The first frame is drawn immediately, like the Rust host's first draw.
+pub fn open_state(move filter: str, verbose: bool) -> (std.sync.Shared<std.sync.Mutex<ConnectState>>, std.sync.Shared<std.sync.Mutex<Option<terminal.Host>>>, std.sync.Shared<std.sync.Mutex<Option<terminal.Screen>>>, std.sync.Shared<std.sync.Mutex<tui.Runtime<u8>>>) needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, terminal.HostSys } {
     let cfg = tui.RunConfig {}
     let host = tui.open_host(cfg)
     let size = terminal.Host.size(host)
@@ -295,46 +291,47 @@ pub fn open_state(filter: str, verbose: bool) -> (std.sync.Shared<std.sync.Mutex
     let rt = tui.Runtime.new<u8>(cols, rows, .Dark, caps, cfg)
     let scr = terminal.Screen.from_caps(caps, .Dark, cols, rows)
     let state = std.sync.Shared.new_mutex(new_state(filter, verbose))
-    let phase = std.sync.Shared.new_mutex(Phase { host: .Some(host), scr: .Some(scr), rt: .Some(rt) })
-    draw_now(state, phase)
-    (state, phase)
+    let host_cell = std.sync.Shared.new_mutex(Option.Some(host))
+    let scr_cell = std.sync.Shared.new_mutex(Option.Some(scr))
+    let rt_cell = std.sync.Shared.new_mutex(rt)
+    draw_now(state, host_cell, scr_cell, rt_cell)
+    (state, host_cell, scr_cell, rt_cell)
 }
 
-/// A headless state/phase pair (no host): draws paint into the runtime
-/// only, so tests can capture frames without a terminal.
-pub fn headless_state(filter: str, verbose: bool) -> (std.sync.Shared<std.sync.Mutex<ConnectState>>, std.sync.Shared<std.sync.Mutex<Phase>>) {
+/// A headless set of cells (no host): draws paint into the runtime only,
+/// so tests can capture frames without a terminal.
+pub fn headless_state(move filter: str, verbose: bool) -> (std.sync.Shared<std.sync.Mutex<ConnectState>>, std.sync.Shared<std.sync.Mutex<Option<terminal.Host>>>, std.sync.Shared<std.sync.Mutex<Option<terminal.Screen>>>, std.sync.Shared<std.sync.Mutex<tui.Runtime<u8>>>) {
     let caps = terminal.caps_for_env("xterm-256color".clone(), "truecolor".clone(), .None, .None, false)
     let rt = tui.Runtime.new<u8>(80u16, 24u16, .Dark, caps, tui.RunConfig {})
     let state = std.sync.Shared.new_mutex(new_state(filter, verbose))
-    let phase = std.sync.Shared.new_mutex(Phase { host: .None, scr: .None, rt: .Some(rt) })
-    (state, phase)
+    let host_cell: std.sync.Shared<std.sync.Mutex<Option<terminal.Host>>> = std.sync.Shared.new_mutex(.None)
+    let scr_cell: std.sync.Shared<std.sync.Mutex<Option<terminal.Screen>>> = std.sync.Shared.new_mutex(.None)
+    let rt_cell = std.sync.Shared.new_mutex(rt)
+    (state, host_cell, scr_cell, rt_cell)
 }
 
-/// Render the current snapshot and flush it to the host when present.
-pub fn draw_now(state: std.sync.Shared<std.sync.Mutex<ConnectState>>, phase: std.sync.Shared<std.sync.Mutex<Phase>>) needs { std.os.ExitCleanup, std.os.Libc, terminal.HostSys } {
+/// Render the current snapshot, flushing it to the host when present.
+pub fn draw_now(state: std.sync.Shared<std.sync.Mutex<ConnectState>>, host: std.sync.Shared<std.sync.Mutex<Option<terminal.Host>>>, scr: std.sync.Shared<std.sync.Mutex<Option<terminal.Screen>>>, rt: std.sync.Shared<std.sync.Mutex<tui.Runtime<u8>>>) needs { std.os.ExitCleanup, std.os.Libc, terminal.HostSys } {
     let now = std.perf.now_ns()
     let snap = std.sync.Shared.with_mutex<ConnectState, PaintSnap>(state, |mut st: ConnectState| snapshot(mut st, now))
-    std.sync.Shared.with_mutex<Phase, ()>(phase, |mut ph: Phase| {
-        match ph.rt {
-            .Some(rt) => {
-                match ph.host {
-                    .Some(host) => {
-                        let size = terminal.Host.size(host)
-                        if size.ws_col > 0u16 && size.ws_row > 0u16 && (rt.cols != size.ws_col || rt.rows != size.ws_row) {
-                            tui.Runtime.resize(mut rt, size.ws_col, size.ws_row)
-                        }
-                        tui.Runtime.render(mut rt, now, |mut v| paint(snap, mut v))
-                        tui.Runtime.flush(mut rt, mut host)
-                        ph.host = .Some(host)
+    std.sync.Shared.with_mutex<tui.Runtime<u8>, ()>(rt, |mut r: tui.Runtime<u8>| {
+        std.sync.Shared.with_mutex<Option<terminal.Host>, ()>(host, |mut ho: Option<terminal.Host>| {
+            match move ho {
+                .Some(h) => {
+                    let size = terminal.Host.size(h)
+                    if size.ws_col > 0u16 && size.ws_row > 0u16 && (r.cols != size.ws_col || r.rows != size.ws_row) {
+                        tui.Runtime.resize(mut r, size.ws_col, size.ws_row)
                     }
-                    .None => {
-                        tui.Runtime.render(mut rt, now, |mut v| paint(snap, mut v))
-                    }
+                    let _ = tui.Runtime.render(mut r, now, |mut v| paint(snap, mut v))
+                    tui.Runtime.flush(mut r, mut h)
+                    ho = .Some(h)
                 }
-                ph.rt = .Some(rt)
+                .None => {
+                    ho = .None
+                    let _ = tui.Runtime.render(mut r, now, |mut v| paint(snap, mut v))
+                }
             }
-            .None => { }
-        }
+        })
     })
 }
 
@@ -357,34 +354,62 @@ fn drain_scr(mut scr: terminal.Screen, input: [u8]) -> Option<vmate_blood.core.c
 /// A decoded key command wins immediately (flipping the local verbose
 /// flag on ToggleVerbose, like the Rust host); a timeout redraws so the
 /// uptime advances and returns no command.
-pub fn poll_once(state: std.sync.Shared<std.sync.Mutex<ConnectState>>, phase: std.sync.Shared<std.sync.Mutex<Phase>>) -> Option<vmate_blood.core.connect.host.UserCommand> needs { std.os.ExitCleanup, std.os.Libc, terminal.HostSys } {
-    let found = std.sync.Shared.with_mutex<Phase, Option<vmate_blood.core.connect.host.UserCommand>>(phase, |mut ph: Phase| {
-        match ph.host {
-            .Some(host) => {
-                match ph.scr {
-                    .Some(scr) => {
-                        let buf: [u8; 256] = [0; 256]
-                        let until = std.perf.now_ns() + render_interval_ns()
-                        let n = terminal.Host.read(mut host, until, mut buf)
-                        let cmd = if n > 0 {
-                            terminal.Screen.keys_from_host(mut scr, host)
-                            drain_scr(mut scr, buf[0..n.to_u64()])
-                        } else {
-                            .None
-                        }
-                        ph.scr = .Some(scr)
-                        ph.host = .Some(host)
+pub fn poll_once(state: std.sync.Shared<std.sync.Mutex<ConnectState>>, host: std.sync.Shared<std.sync.Mutex<Option<terminal.Host>>>, scr: std.sync.Shared<std.sync.Mutex<Option<terminal.Screen>>>, rt: std.sync.Shared<std.sync.Mutex<tui.Runtime<u8>>>) -> Option<vmate_blood.core.connect.host.UserCommand> needs { std.os.ExitCleanup, std.os.Libc, terminal.HostSys } {
+    let bytes: Option<Vec<u8>> = std.sync.Shared.with_mutex<Option<terminal.Host>, Option<Vec<u8>>>(host, |mut ho: Option<terminal.Host>| {
+        match move ho {
+            .Some(h) => {
+                let buf: [u8; 256] = [0; 256]
+                let until = std.perf.now_ns() + render_interval_ns()
+                let n = terminal.Host.read(mut h, until, mut buf)
+                ho = .Some(h)
+                if n > 0 {
+                    let out = Vec.new<u8>()
+                    let i = 0u64
+                    while i < n.to_u64() {
+                        out.push(buf[i])
+                        i = i + 1u64
+                    }
+                    .Some(out)
+                } else {
+                    .None
+                }
+            }
+            .None => {
+                ho = .None
+                .None
+            }
+        }
+    })
+    let found: Option<vmate_blood.core.connect.host.UserCommand> = match bytes {
+        .Some(data) => {
+            std.sync.Shared.with_mutex<Option<terminal.Screen>, Option<vmate_blood.core.connect.host.UserCommand>>(scr, |mut so: Option<terminal.Screen>| {
+                match move so {
+                    .Some(s) => {
+                        let cmd = std.sync.Shared.with_mutex<Option<terminal.Host>, Option<vmate_blood.core.connect.host.UserCommand>>(host, |mut ho: Option<terminal.Host>| {
+                            match move ho {
+                                .Some(h) => {
+                                    terminal.Screen.keys_from_host(mut s, h)
+                                    ho = .Some(h)
+                                    drain_scr(mut s, data.view_of())
+                                }
+                                .None => {
+                                    ho = .None
+                                    .None
+                                }
+                            }
+                        })
+                        so = .Some(s)
                         cmd
                     }
                     .None => {
-                        ph.host = .Some(host)
+                        so = .None
                         .None
                     }
                 }
-            }
-            .None => .None
+            })
         }
-    })
+        .None => .None
+    }
     match found {
         .Some(.ToggleVerbose) => {
             std.sync.Shared.with_mutex<ConnectState, ()>(state, |mut st: ConnectState| {
@@ -394,7 +419,7 @@ pub fn poll_once(state: std.sync.Shared<std.sync.Mutex<ConnectState>>, phase: st
         }
         .Some(cmd) => .Some(cmd)
         .None => {
-            draw_now(state, phase)
+            draw_now(state, host, scr, rt)
             .None
         }
     }
@@ -402,13 +427,14 @@ pub fn poll_once(state: std.sync.Shared<std.sync.Mutex<ConnectState>>, phase: st
 
 /// The interactive connect host: renders status, logs, and the footer,
 /// and turns terminal keys into user commands for the core service.
-pub layer ConnectTui(move state: std.sync.Shared<std.sync.Mutex<ConnectState>>, move phase: std.sync.Shared<std.sync.Mutex<Phase>>): vmate_blood.core.connect.host.ConnectHost needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Stdio, terminal.HostSys } {
+pub layer ConnectTui(state: std.sync.Shared<std.sync.Mutex<ConnectState>>, host: std.sync.Shared<std.sync.Mutex<Option<terminal.Host>>>, scr: std.sync.Shared<std.sync.Mutex<Option<terminal.Screen>>>, rt: std.sync.Shared<std.sync.Mutex<tui.Runtime<u8>>>): vmate_blood.core.connect.host.ConnectHost needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Stdio, terminal.HostSys } {
+
     fn status(status: vmate_blood.core.connect.state.ConnectionStatus) {
         let now = std.perf.now_ns()
         std.sync.Shared.with_mutex<ConnectState, ()>(state, |mut st: ConnectState| {
-            apply_status(mut st, status, now)
+            apply_status(mut st, status.clone(), now)
         })
-        draw_now(state, phase)
+        draw_now(state, host, scr, rt)
     }
 
     fn notify(message: str) {
@@ -416,7 +442,7 @@ pub layer ConnectTui(move state: std.sync.Shared<std.sync.Mutex<ConnectState>>, 
         std.sync.Shared.with_mutex<ConnectState, ()>(state, |mut st: ConnectState| {
             apply_notify(mut st, message, now)
         })
-        draw_now(state, phase)
+        draw_now(state, host, scr, rt)
     }
 
     fn log(line: str) {
@@ -434,27 +460,27 @@ pub layer ConnectTui(move state: std.sync.Shared<std.sync.Mutex<ConnectState>>, 
         std.sync.Shared.with_mutex<ConnectState, ()>(state, |mut st: ConnectState| {
             apply_notify(mut st, message, now)
         })
-        draw_now(state, phase)
+        draw_now(state, host, scr, rt)
     }
 
     fn poll_command() -> Option<vmate_blood.core.connect.host.UserCommand> {
-        poll_once(state, phase)
+        poll_once(state, host, scr, rt)
     }
 
     fn finish() {
         std.sync.Shared.with_mutex<ConnectState, ()>(state, |mut st: ConnectState| {
             st.finished = true
         })
-        std.sync.Shared.with_mutex<Phase, ()>(phase, |mut ph: Phase| {
-            match ph.host {
-                .Some(host) => {
-                    terminal.Host.close(move host)
+        std.sync.Shared.with_mutex<Option<terminal.Host>, ()>(host, |mut ho: Option<terminal.Host>| {
+            match move ho {
+                .Some(h) => {
+                    let _ = terminal.Host.close(move h)
+                    ho = .None
                 }
-                .None => { }
+                .None => {
+                    ho = .None
+                }
             }
-            ph.host = .None
-            ph.scr = .None
-            ph.rt = .None
         })
     }
 }
