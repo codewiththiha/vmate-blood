@@ -15,11 +15,11 @@ pub fn open_db(path: str) -> Result<vmate_blood.core.db.repo.Repo, str> needs { 
 }
 
 /// Wrap an opened repository in the shareable cell the scan service wants.
-pub fn cell_of(repo: vmate_blood.core.db.repo.Repo) -> std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>> {
-    std.sync.Shared.new_mutex<vmate_blood.core.db.repo.Repo>(repo)
+pub fn cell_of(move repo: vmate_blood.core.db.repo.Repo) -> std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>> {
+    std.sync.Shared.new_mutex<vmate_blood.core.db.repo.Repo>(move repo)
 }
 
 /// Close the repository behind `cell`, consuming the cell.
-pub fn close_cell(cell: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>) needs { std.sys.Fs } {
+pub fn close_cell(move cell: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>) needs { std.sys.Fs } {
     std.sync.Shared.release_mutex_with(move cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
 }

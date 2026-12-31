@@ -1,8 +1,9 @@
 /// The UI surface the connect service drives, mirroring `connect/host.rs`.
 ///
-/// Rust declares a `ConnectHost` trait here. Blood has no traits, and the
-/// interactive terminal host belongs to the GUI phase, so this module keeps
-/// only the part the core can already use: the commands a host can report.
+/// Rust declares a `ConnectHost` trait here; Blood gets the same seam as
+/// a shareable `ConnectHost` service over the `UserCommand` vocabulary.
+/// The interactive terminal host belongs to the GUI phase: the CLI layer
+/// provides the plain reporting host and tests provide scripted ones.
 namespace vmate_blood.core.connect.host
 
 /// A user command produced by the interactive UI.

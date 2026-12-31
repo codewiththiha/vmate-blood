@@ -7,6 +7,16 @@ fn test_env() -> std.sys.EnvMap {
     std.sys.EnvMap.from([("HOME".clone(), "/tmp/home".clone())]) ?? std.sys.EnvMap.empty()
 }
 
+/// Everything the capture layer recorded on stdout.
+fn captured() -> str needs { std.sys.Stdio.CaptureControl, std.test.Asserts } {
+    let got = try std.sys.Stdio.Capture.stdout_text()
+    match got {
+        .Ok(text) => text
+        .Err(_) => { std.test.fail_msg("capture")
+            "".clone() }
+    }
+}
+
 /// The settings the doctor tests inspect.
 fn test_settings() -> vmate_blood.cli.settings.Settings {
     vmate_blood.cli.settings.Settings {
@@ -32,7 +42,7 @@ fn status_of(rows: Vec<Vec<str>>, label: str) -> str {
 }
 
 test "doctor: checks list fifteen rows in the original order" {
-    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Env.Fixed(test_env()), std.sys.Random.Fixed } {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Env.Fixed(test_env()), std.sys.Random.Fixed, std.sys.Stdio.Capture } {
         let rows = checks(test_settings())
         assert rows.len() == 15u64
         let first = rows.get_cloned(0u64) ?? Vec.new<str>()
@@ -52,7 +62,7 @@ test "doctor: checks list fifteen rows in the original order" {
 test "doctor: run prints the table" {
     provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Env.Fixed(test_env()), std.sys.Random.Fixed, std.sys.Stdio.Capture } {
         run(test_settings())
-        let text = std.sys.Stdio.Capture.stdout_text() ?? std.test.fail_msg("capture")
+        let text = captured()
         assert text.contains("WAL mode")
         assert text.contains("DB success count")
         assert text.contains("Platform")

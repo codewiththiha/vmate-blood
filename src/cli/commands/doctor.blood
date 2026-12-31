@@ -103,7 +103,7 @@ fn status_text(found: bool) -> str {
 /// Whether `name` resolves on `PATH`, by running `which`.
 fn binary_exists(name: str) -> bool needs { std.sys.Process } {
     let cmd = std.sys.command("which")
-    cmd.args.push(name)
+    cmd.args.push(name.clone())
     let outcome = try std.sys.Process.run_status(cmd)
     match outcome {
         .Ok(out) => {

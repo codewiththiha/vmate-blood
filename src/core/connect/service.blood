@@ -233,3 +233,351 @@ pub fn spawn_failure_notice(error: str) -> str {
 pub fn disconnect_notice() -> str {
     "Disconnecting OpenVPN...".clone()
 }
+
+/// How long one monitor read waits before the monitor re-checks the
+/// cancellation token, the shutdown watcher and the child.
+const MONITOR_SLICE_NS: u64 = 100000000u64
+
+/// Run the connect session over `queue`, mirroring `ConnectService::run`.
+///
+/// `repo` is the shared database cell the caller owns; `bin` is the
+/// OpenVPN binary; `cancel` and the optional `watcher` ask the session to
+/// stop (a pending shutdown signal cancels the token). Every spawned
+/// process is registered and reaped by the loop itself; the cleanup sweep
+/// at the end is the safety net, exactly as the original's guard drop was.
+pub fn run(
+    move queue: vmate_blood.core.connect.queue.ConnectQueue,
+    options: ConnectOptions,
+    repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
+    bin: str,
+    cancel: std.tasks.CancelToken,
+    watcher: Option<std.sys.SignalWatcher>,
+) -> Result<(), str> needs {
+    std.sys.Clock,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Signals,
+    std.tasks.Tasks,
+    vmate_blood.core.system.killer.ProcessKiller,
+    vmate_blood.core.system.killer.ProcessRegistry,
+    vmate_blood.core.connect.host.ConnectHost,
+} {
+    let result = run_queue(move queue, options, repo, bin, cancel, watcher)
+    vmate_blood.core.system.killer.cleanup_all()
+    result
+}
+
+/// The candidate loop: try each config until it connects, is skipped, is
+/// dropped from history, or the user leaves.
+fn run_queue(
+    move queue: vmate_blood.core.connect.queue.ConnectQueue,
+    options: ConnectOptions,
+    repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
+    bin: str,
+    cancel: std.tasks.CancelToken,
+    watcher: Option<std.sys.SignalWatcher>,
+) -> Result<(), str> needs {
+    std.sys.Clock,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Signals,
+    std.tasks.Tasks,
+    vmate_blood.core.system.killer.ProcessKiller,
+    vmate_blood.core.system.killer.ProcessRegistry,
+    vmate_blood.core.connect.host.ConnectHost,
+} {
+    loop {
+        let candidate = match vmate_blood.core.connect.queue.next_candidate(mut queue) {
+            .Some(found) => found
+            .None => { break }
+        }
+        if shutdown_requested(watcher, cancel) {
+            break
+        }
+        let mut budget = new_budget(options.retry_count)
+        let mut last_reason: Option<str> = .None
+        let mut reconnecting = false
+        loop {
+            if shutdown_requested(watcher, cancel) {
+                vmate_blood.core.connect.host.ConnectHost.finish()
+                return .Ok(())
+            }
+            let message = if reconnecting {
+                reconnect_message(candidate.country.clone())
+            } else {
+                attempt_message(candidate.country.clone(), budget, last_reason.clone())
+            }
+            vmate_blood.core.connect.host.ConnectHost.status(vmate_blood.core.connect.state.ConnectionStatus {
+                connected: false
+                candidate: .Some(candidate.clone())
+                message: message
+                filter: "".clone()
+            })
+            reconnecting = false
+            let args = vmate_blood.core.ovpn.process.connect_args(candidate.path.clone())
+            let spawned = vmate_blood.core.ovpn.process.spawn_openvpn(bin.clone(), args)
+            let mut handle = match spawned {
+                .Ok(child) => child
+                .Err(e) => {
+                    let text = vmate_blood.core.ovpn.process.spawn_error_text(e)
+                    vmate_blood.core.connect.host.ConnectHost.notify(spawn_failure_notice(text.clone()))
+                    vmate_blood.core.connect.host.ConnectHost.finish()
+                    return .Err(text)
+                }
+            }
+            let child_pid = vmate_blood.core.ovpn.process.pid(handle)
+            vmate_blood.core.system.killer.ProcessRegistry.register(child_pid)
+            let outcome = monitor_handshake(mut handle, options.connect_timeout_ns, cancel, watcher)
+            match outcome {
+                .LocalError { reason } => {
+                    vmate_blood.core.ovpn.process.kill_graceful(move handle)
+                    vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
+                    vmate_blood.core.connect.host.ConnectHost.finish()
+                    return .Err("local OpenVPN failure: $reason; relay history preserved")
+                }
+                .Cancelled => {
+                    vmate_blood.core.ovpn.process.kill_now(move handle)
+                    vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
+                    vmate_blood.core.connect.host.ConnectHost.finish()
+                    return .Ok(())
+                }
+                .Next => {
+                    vmate_blood.core.ovpn.process.kill_now(move handle)
+                    vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
+                    repo_mark_skipped(repo, candidate.id)
+                    vmate_blood.core.connect.queue.skip(mut queue, move candidate)
+                    break
+                }
+                .Connected => {
+                    repo_record_connected(repo, candidate)
+                    last_reason = .None
+                    let connected_at = std.sys.Clock.now()
+                    let phase = monitor_connected(candidate, mut handle, cancel, watcher)
+                    vmate_blood.core.connect.host.ConnectHost.notify(disconnect_notice())
+                    vmate_blood.core.ovpn.process.kill_graceful(move handle)
+                    vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
+                    let stable = std.sys.Clock.now() - connected_at >= options.connect_stability_grace_ns
+                    match phase {
+                        .Err(message) => {
+                            vmate_blood.core.connect.host.ConnectHost.finish()
+                            return .Err(message)
+                        }
+                        .Ok(.Quit) => {
+                            vmate_blood.core.connect.host.ConnectHost.finish()
+                            return .Ok(())
+                        }
+                        .Ok(.Next) => {
+                            repo_mark_skipped(repo, candidate.id)
+                            vmate_blood.core.connect.queue.skip(mut queue, move candidate)
+                            break
+                        }
+                        .Ok(.Reconnect) => {
+                            reconnecting = true
+                        }
+                        .Ok(.Crashed { reason }) => {
+                            let action = crash_action(stable, mut budget)
+                            repo_note_failure(repo, candidate.path.clone())
+                            last_reason = .Some(reason.clone())
+                            match action {
+                                .Drop => {
+                                    repo_drop(repo, candidate, failures(budget))
+                                    break
+                                }
+                                _ => {
+                                    vmate_blood.core.connect.host.ConnectHost.notify(retry_notice(reason.clone(), candidate.country.clone()))
+                                }
+                            }
+                        }
+                    }
+                }
+                other => {
+                    let reason = failure_reason(other)
+                    vmate_blood.core.ovpn.process.kill_graceful(move handle)
+                    vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
+                    repo_note_failure(repo, candidate.path.clone())
+                    last_reason = .Some(reason.clone())
+                    let action = attempt_action(other, mut budget)
+                    match action {
+                        .Drop => {
+                            repo_drop(repo, candidate, failures(budget))
+                            break
+                        }
+                        _ => {
+                            vmate_blood.core.connect.host.ConnectHost.notify(retry_notice(reason.clone(), candidate.country.clone()))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    vmate_blood.core.connect.host.ConnectHost.finish()
+    .Ok(())
+}
+
+/// Whether shutdown was requested: a pending signal cancels `cancel`
+/// first, then the token reports whether either source asked to stop.
+fn shutdown_requested(watcher: Option<std.sys.SignalWatcher>, cancel: std.tasks.CancelToken) -> bool needs { std.sys.Signals, std.tasks.Tasks } {
+    match watcher {
+        .Some(w) => {
+            match vmate_blood.core.system.signal.poll_shutdown(w) {
+                .Some(_) => { cancel.cancel() }
+                .None => {}
+            }
+        }
+        .None => {}
+    }
+    std.tasks.CancelToken.is_cancelled(cancel)
+}
+
+/// Watch the handshake phase of a real connection.
+///
+/// Every line goes to the host's verbose log first; a success, error,
+/// restart pause or local failure line ends the watch, as do the timeout,
+/// cancellation, a user quit/next, and the process going away.
+fn monitor_handshake(
+    mut handle: vmate_blood.core.ovpn.process.OpenVpnHandle,
+    timeout_ns: u64,
+    cancel: std.tasks.CancelToken,
+    watcher: Option<std.sys.SignalWatcher>,
+) -> vmate_blood.core.ovpn.process.ConnectOutcome needs {
+    std.sys.Clock,
+    std.sys.Process,
+    std.sys.Signals,
+    std.tasks.Tasks,
+    vmate_blood.core.connect.host.ConnectHost,
+} {
+    let deadline = std.sys.Clock.now() + timeout_ns
+    loop {
+        if shutdown_requested(watcher, cancel) {
+            return .Cancelled
+        }
+        let now = std.sys.Clock.now()
+        if now >= deadline {
+            return .TimedOut
+        }
+        let remaining = deadline - now
+        let slice = if remaining > MONITOR_SLICE_NS { MONITOR_SLICE_NS } else { remaining }
+        let lines = vmate_blood.core.ovpn.process.read_lines(mut handle, slice)
+        for line in lines {
+            vmate_blood.core.connect.host.ConnectHost.log(line.clone())
+            match vmate_blood.core.ovpn.process.connect_outcome_of(line) {
+                .Some(outcome) => { return outcome }
+                .None => {}
+            }
+        }
+        match vmate_blood.core.connect.host.ConnectHost.poll_command() {
+            .Some(.Quit) => { return .Cancelled }
+            .Some(.Next) => { return .Next }
+            _ => {}
+        }
+        if vmate_blood.core.ovpn.process.ensure_stopped(mut handle) {
+            return .Exited
+        }
+    }
+}
+
+/// Monitor an already-connected session indefinitely.
+///
+/// The process is never killed here and the database is never touched:
+/// the loop only reports what the user or the line stream wants, and the
+/// caller applies the failure budget. A local failure is returned as an
+/// error, mirroring the original's bail.
+fn monitor_connected(
+    candidate: vmate_blood.core.connect.queue.Candidate,
+    mut handle: vmate_blood.core.ovpn.process.OpenVpnHandle,
+    cancel: std.tasks.CancelToken,
+    watcher: Option<std.sys.SignalWatcher>,
+) -> Result<vmate_blood.core.connect.session.Phase2Exit, str> needs {
+    std.sys.Clock,
+    std.sys.Process,
+    std.sys.Signals,
+    std.tasks.Tasks,
+    vmate_blood.core.connect.host.ConnectHost,
+} {
+    vmate_blood.core.connect.host.ConnectHost.status(vmate_blood.core.connect.state.ConnectionStatus {
+        connected: true
+        candidate: .Some(candidate.clone())
+        message: connected_message(candidate.country.clone())
+        filter: "".clone()
+    })
+    loop {
+        if shutdown_requested(watcher, cancel) {
+            return .Ok(.Quit)
+        }
+        match vmate_blood.core.connect.host.ConnectHost.poll_command() {
+            .Some(.Next) => { return .Ok(.Next) }
+            .Some(.Reconnect) => { return .Ok(.Reconnect) }
+            .Some(.Quit) => { return .Ok(.Quit) }
+            .Some(.CopyPath) => { vmate_blood.core.connect.host.ConnectHost.copy(candidate.path.clone()) }
+            .Some(.Help) => { vmate_blood.core.connect.host.ConnectHost.notify(vmate_blood.core.connect.session.help_text()) }
+            _ => {}
+        }
+        let lines = vmate_blood.core.ovpn.process.read_lines(mut handle, MONITOR_SLICE_NS)
+        for line in lines {
+            vmate_blood.core.connect.host.ConnectHost.log(line.clone())
+            match vmate_blood.core.connect.session.phase2_action(line) {
+                .Continue => {}
+                .Crashed { reason } => { return .Ok(.Crashed { reason: reason }) }
+                .LocalFailure { reason } => { return .Err("local OpenVPN failure: $reason; relay history preserved") }
+            }
+        }
+        if vmate_blood.core.ovpn.process.ensure_stopped(mut handle) {
+            return .Ok(.Crashed { reason: vmate_blood.core.connect.session.crashed_reason() })
+        }
+    }
+}
+
+/// Remove a candidate from history and say so, once its budget is spent.
+fn repo_drop(
+    repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
+    candidate: vmate_blood.core.connect.queue.Candidate,
+    failures: u32,
+) needs {
+    std.sys.Fs,
+    vmate_blood.core.connect.host.ConnectHost,
+} {
+    repo_delete(repo, candidate.path.clone())
+    vmate_blood.core.connect.host.ConnectHost.notify(drop_message(vmate_blood.core.connect.queue.file_name(candidate), failures))
+}
+
+/// Mark a candidate manually skipped, keeping its history row.
+fn repo_mark_skipped(repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>, id: i64) needs { std.sys.Fs } {
+    std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, ()>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
+        vmate_blood.core.db.repo.mark_skipped(mut handle, id) catch { _ => { return } }
+    })
+}
+
+/// Bump a candidate's failure counters after a failed attempt.
+fn repo_note_failure(repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>, path: str) needs { std.sys.Fs } {
+    std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, ()>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
+        vmate_blood.core.db.repo.note_connect_failure(mut handle, path.clone()) catch { _ => { return } }
+    })
+}
+
+/// Delete a candidate's history row entirely.
+fn repo_delete(repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>, path: str) needs { std.sys.Fs } {
+    std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, ()>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
+        vmate_blood.core.db.repo.delete_config_by_path(mut handle, path.clone()) catch { _ => { return } }
+    })
+}
+
+/// Record a successful connection for `candidate`.
+///
+/// The digest falls back to the hash of the path when the file cannot be
+/// read, and the country is re-validated from the candidate text: exactly
+/// the original's `record_connected`.
+fn repo_record_connected(repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>, candidate: vmate_blood.core.connect.queue.Candidate) needs { std.sys.Fs } {
+    let sha = vmate_blood.core.hash.sha256_file(candidate.path.clone()) catch { _ => { vmate_blood.core.hash.sha256_str(candidate.path.clone()) } }
+    let remote = remote_host_of(candidate.path.clone())
+    let country = vmate_blood.core.country.text(vmate_blood.core.country.parse_or_unknown(candidate.country.clone()))
+    let source = vmate_blood.core.db.models.source_text(vmate_blood.core.db.models.CountrySource.Unknown)
+    std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, ()>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
+        let _ = vmate_blood.core.db.repo.record_success(mut handle, candidate.path.clone(), sha.clone(), remote.clone(), country.clone(), source.clone()) catch { _ => { return } }
+    })
+}
+
+/// The remote host of the config at `path`, when it has one.
+fn remote_host_of(path: str) -> Option<str> needs { std.sys.Fs } {
+    let host = vmate_blood.core.ovpn.parser.parse_remote_host(path) catch { _ => { return .None } }
+    .Some(host)
+}

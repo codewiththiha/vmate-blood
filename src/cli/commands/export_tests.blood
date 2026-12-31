@@ -36,6 +36,16 @@ fn test_env() -> std.sys.EnvMap {
     std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
 }
 
+/// Whether `path` exists, failing the test when the probe itself fails.
+fn exists_or_fail(path: str) -> bool needs { std.sys.Fs, std.test.Asserts } {
+    let got = try std.sys.Fs.exists(path.clone())
+    match got {
+        .Ok(found) => found
+        .Err(_) => { std.test.fail_msg("exists")
+            false }
+    }
+}
+
 test "export: pairs honor the country filter" {
     let configs = Vec.new<vmate_blood.core.db.models.StoredConfig>()
     configs.push(stored("/tmp/jp.ovpn".clone(), "JP".clone()))
@@ -53,6 +63,7 @@ test "export: seeded successes export to the destination" {
         std.sys.Fs.write("/tmp/src/jp_one.ovpn".clone(), std.bytes.of_str("client\n")) ?? std.test.fail_msg("write jp")
         std.sys.Fs.write("/tmp/src/kr_two.ovpn".clone(), std.bytes.of_str("client\n")) ?? std.test.fail_msg("write kr")
         let repo = vmate_blood.core.db.repo.open_memory()?
+        errdefer vmate_blood.core.db.repo.close(move repo)
         let _ = vmate_blood.core.db.repo.record_success(mut repo, "/tmp/src/jp_one.ovpn".clone(), "h1".clone(), .None, "JP".clone(), "filename".clone())?
         let _ = vmate_blood.core.db.repo.record_success(mut repo, "/tmp/src/kr_two.ovpn".clone(), "h2".clone(), .None, "KR".clone(), "filename".clone())?
         let outcome = export_from_repo(mut repo, filter_of("JP"), "/tmp/out".clone())
@@ -64,8 +75,7 @@ test "export: seeded successes export to the destination" {
             }
             .Err(message) => { std.test.fail_msg("export failed: $message") }
         }
-        let exists = std.sys.Fs.exists("/tmp/out/JP_jp_one.ovpn".clone()) ?? std.test.fail_msg("exists")
-        assert exists
+        assert exists_or_fail("/tmp/out/JP_jp_one.ovpn".clone())
         vmate_blood.core.db.repo.close(move repo)
     }
 }

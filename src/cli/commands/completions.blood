@@ -89,7 +89,7 @@ pub fn run(shell_name: str, print_script: bool) -> Result<(), str> needs { std.s
     match shell {
         .Zsh => {
             if target.fallback {
-                vmate_blood.cli.print.outline("Add to ~/.zshrc before compinit:  fpath=(~/.zfunc $fpath)  then restart your shell.")
+                vmate_blood.cli.print.outline("Add to ~/.zshrc before compinit:  fpath=(~/.zfunc $$fpath)  then restart your shell.")
             } else {
                 vmate_blood.cli.print.outline("Restart your shell (or run `compinit`) to activate.")
             }

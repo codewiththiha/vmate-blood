@@ -7,6 +7,26 @@ fn test_env() -> std.sys.EnvMap {
     std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
 }
 
+/// Everything the capture layer recorded on stdout.
+fn captured() -> str needs { std.sys.Stdio.CaptureControl, std.test.Asserts } {
+    let got = try std.sys.Stdio.Capture.stdout_text()
+    match got {
+        .Ok(text) => text
+        .Err(_) => { std.test.fail_msg("capture")
+            "".clone() }
+    }
+}
+
+/// Whether `path` exists, failing the test when the probe itself fails.
+fn exists_or_fail(path: str) -> bool needs { std.sys.Fs, std.test.Asserts } {
+    let got = try std.sys.Fs.exists(path.clone())
+    match got {
+        .Ok(found) => found
+        .Err(_) => { std.test.fail_msg("exists")
+            false }
+    }
+}
+
 test "completions: shell names" {
     match shell_from_name("bash".clone()) {
         .Ok(.Bash) => {}
@@ -50,9 +70,8 @@ test "completions: install writes the bash script and announces it" {
             .Err(message) => { std.test.fail_msg("install failed: $message") }
         }
         let dest = "/home/tester/.local/share/bash-completion/completions/vmate-cli"
-        let exists = std.sys.Fs.exists(dest.clone()) ?? std.test.fail_msg("exists")
-        assert exists
-        let text = std.sys.Stdio.Capture.stdout_text() ?? std.test.fail_msg("capture")
+        assert exists_or_fail(dest.clone())
+        let text = captured()
         assert text.contains("Installed bash completion for vmate-cli to $dest")
         assert text.contains("Restart your shell")
     }
@@ -65,7 +84,7 @@ test "completions: print sends the fish script to stdout" {
             .Ok(()) => {}
             .Err(message) => { std.test.fail_msg("print failed: $message") }
         }
-        let text = std.sys.Stdio.Capture.stdout_text() ?? std.test.fail_msg("capture")
+        let text = captured()
         assert text.contains("vmate-cli")
     }
 }

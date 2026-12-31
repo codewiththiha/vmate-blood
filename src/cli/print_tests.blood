@@ -23,13 +23,15 @@ test "print: decimal text" {
 }
 
 test "print: copy writes the OSC 52 payload to /dev/tty" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/dev".clone()) ?? std.test.fail_msg("mkdir")
         let outcome = copy_text("hello".clone())
         match outcome {
             .Ok(method) => { assert method == "OSC 52" }
             .Err(message) => { std.test.fail_msg("copy failed: $message") }
         }
-        let written = std.sys.Fs.read_text("/dev/tty") ?? std.test.fail_msg("read tty")
+        let written = std.sys.Fs.read_text("/dev/tty") catch { _ => { std.test.fail_msg("read tty")
+            "".clone() } }
         assert written.contains("]52;c;aGVsbG8=")
     }
 }
