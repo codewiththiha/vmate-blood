@@ -130,7 +130,7 @@ pub fn pipeline(
     let us = vmate_blood.core.settings.load()
     let resolved = resolve_defaults(args, us)
     let dir = match args.dir {
-        .Some(found) => found
+        .Some(found) => found.clone()
         .None => {
             let made = materialize_builtins(args.provider.clone(), args.proto.clone())
             match made {
@@ -198,7 +198,7 @@ pub fn pipeline(
             for found in report.matched_configs.clone() {
                 pairs.push((found.path.clone(), vmate_blood.core.country.text(found.country)))
             }
-            let exported = vmate_blood.core.export.service.export_pairs(pairs, dest.clone())
+            let exported = try vmate_blood.core.export.service.export_pairs(pairs, dest.clone())
             match exported {
                 .Ok(result) => {
                     vmate_blood.cli.print.out("\nExported ${result.exported} of ${result.total} configs to ${result.dest}\n")

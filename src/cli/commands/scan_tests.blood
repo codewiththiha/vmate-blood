@@ -46,7 +46,7 @@ fn test_env() -> std.sys.EnvMap {
 /// Scan args for a directory, with the built-in provider defaults.
 fn scan_args(dir: Option<str>) -> vmate_blood.cli.args.ScanArgs {
     vmate_blood.cli.args.ScanArgs {
-        dir: dir
+        dir: dir.clone()
         provider: "vpn-gate".clone()
         proto: "udp".clone()
         limit: .None
@@ -62,7 +62,7 @@ fn scan_args(dir: Option<str>) -> vmate_blood.cli.args.ScanArgs {
 /// Settings pointing at a scratch database.
 fn test_settings(db_path: str, save_defaults: bool) -> vmate_blood.cli.settings.Settings {
     vmate_blood.cli.settings.Settings {
-        db_path: db_path
+        db_path: db_path.clone()
         openvpn_bin: "openvpn".clone()
         killall_enabled: false
         no_elevate: false

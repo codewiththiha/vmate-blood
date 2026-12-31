@@ -1,0 +1,289 @@
+/// `vmate-cli connect`: connect to a stored or explicit config with
+/// intelligent retry and skip, mirroring the Rust command.
+///
+/// The run elevates first (the config directory may need sudo), resolves
+/// tunables (explicit flag, then persisted, then built-in), builds the
+/// candidate queue (an explicit config first, stored successes as
+/// fallbacks), and drives the core connect service with plain stderr
+/// reporting. The interactive terminal host arrives with the TUI phase.
+namespace vmate_blood.cli.commands.connect
+
+/// Plain stderr reporting, mirroring the Rust `ConsoleHost`: every status
+/// and notice is a line, OpenVPN output lines show only when verbose, a
+/// copy prints the text, and no user command ever arrives.
+pub layer ConsoleHost(verbose: bool): vmate_blood.core.connect.host.ConnectHost needs { std.sys.Stdio } {
+    fn status(status: vmate_blood.core.connect.state.ConnectionStatus) {
+        vmate_blood.cli.print.errline(status.message.clone())
+    }
+
+    fn notify(message: str) {
+        vmate_blood.cli.print.errline(message.clone())
+    }
+
+    fn log(line: str) {
+        if verbose {
+            vmate_blood.cli.print.errline(line.clone())
+        }
+    }
+
+    fn copy(text: str) {
+        vmate_blood.cli.print.errline(text.clone())
+    }
+
+    fn poll_command() -> Option<vmate_blood.core.connect.host.UserCommand> {
+        .None
+    }
+
+    fn finish() { }
+}
+
+/// Effective connect tunables in scheduler units (nanoseconds + seconds).
+pub struct ResolvedConnect {
+    connect_timeout_ns: u64
+    cooldown_secs: u64
+    retry_count: u32
+    stability_grace_ns: u64
+}
+
+/// Resolve connect tunables as explicit flag, persisted, then built-in.
+pub fn resolve_connect(
+    us: vmate_blood.core.settings.UserSettings,
+    args: vmate_blood.cli.args.ConnectArgs,
+) -> ResolvedConnect {
+    ResolvedConnect {
+        connect_timeout_ns: vmate_blood.core.settings.connect_timeout_secs(us, args.connect_timeout_secs) * 1000000000u64
+        cooldown_secs: vmate_blood.core.settings.cooldown_secs(us, args.cooldown_secs)
+        retry_count: vmate_blood.core.settings.retry_count(us, args.retry_count)
+        stability_grace_ns: vmate_blood.core.settings.stability_grace_secs(us, args.stability_grace_secs) * 1000000000u64
+    }
+}
+
+/// Persist the explicitly-passed connect defaults to `path`.
+pub fn persist_connect_defaults(args: vmate_blood.cli.args.ConnectArgs, path: str) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let us = vmate_blood.core.settings.load_from(path.clone())
+    vmate_blood.core.settings.persist_connect(mut us, vmate_blood.core.settings.ConnectDefaults {
+        connect_timeout_secs: args.connect_timeout_secs
+        cooldown_secs: args.cooldown_secs
+        retry_count: args.retry_count
+        stability_grace_secs: args.stability_grace_secs
+    })
+    vmate_blood.core.settings.save_to(us, path.clone()) catch { _ => { return .Err("cannot save connect defaults") } }
+    vmate_blood.cli.print.out("Saved connect defaults to $path\n")
+    .Ok(())
+}
+
+/// The outcome of an elevation decision: proceed as-is.
+pub fn require_elevation(context: str, no_elevate: bool) -> Result<(), str> needs { std.sys.Env, std.sys.ProcSys, std.sys.Stdio } {
+    let decided = vmate_blood.core.system.root.require_root_for(context, no_elevate)
+    match decided {
+        .Err(e) => .Err(vmate_blood.core.system.root.error_text(e))
+        .Ok(text) => {
+            if text == "ok" {
+                .Ok(())
+            } else if text == "elevate" {
+                reexecute_under_sudo()
+            } else {
+                vmate_blood.cli.print.errline(text)
+                .Ok(())
+            }
+        }
+    }
+}
+
+/// Environment keys carried across a `sudo` re-exec, mirroring the list
+/// `core.system.root` hands to the elevated half.
+const CARRIED_KEYS: [str; 16] = [
+    "HOME"
+    "USER"
+    "LOGNAME"
+    "SHELL"
+    "TERM"
+    "LANG"
+    "LC_ALL"
+    "XDG_CONFIG_HOME"
+    "XDG_DATA_HOME"
+    "XDG_CACHE_HOME"
+    "VMATE_DB"
+    "VMATE_OPENVPN_BIN"
+    "IPINFO_TOKEN"
+    "HTTP_PROXY"
+    "HTTPS_PROXY"
+    "ALL_PROXY"
+]
+
+/// Re-execute the current invocation under `sudo` with the user's
+/// environment carried over. Unreachable while the core cannot ask
+/// whether a terminal is present, but kept at parity with the original:
+/// when elevation is ever requested again, this is where it happens.
+fn reexecute_under_sudo() -> Result<(), str> needs { std.sys.Env, std.sys.ProcSys } {
+    let pairs = Vec.new<(str, str)>()
+    for key in CARRIED_KEYS {
+        match std.sys.Env.var_non_empty(key.clone()) {
+            .Some(value) => { pairs.push((key.clone(), value.clone())) }
+            .None => {}
+        }
+    }
+    pairs.push(("VMATE_ELEVATED".clone(), "1".clone()))
+    let env = std.sys.EnvMap.from(pairs.view_of()) catch { _ => { std.sys.EnvMap.empty() } }
+    let original = std.os.args()
+    let exe = original.get_cloned(0) ?? "vmate-blood".clone()
+    let argv = Vec.new<str>()
+    argv.push("sudo".clone())
+    argv.push(exe.clone())
+    let index = 1u64
+    while index < original.len() {
+        match original.get_cloned(index) {
+            .Some(arg) => { argv.push(arg.clone()) }
+            .None => {}
+        }
+        index = index + 1u64
+    }
+    let replaced = try std.sys.exec_replace("sudo".clone(), argv, env)
+    match replaced {
+        .Ok(_) => .Ok(())
+        .Err(_) => .Err("cannot re-execute under sudo".clone())
+    }
+}
+
+/// Build the connect queue: the explicit config first (geo-resolved,
+/// strict-filter checked), then stored candidates as fallbacks.
+pub fn build_queue(
+    settings: vmate_blood.cli.settings.Settings,
+    args: vmate_blood.cli.args.ConnectArgs,
+    cooldown_secs: u64,
+    mut repo: vmate_blood.core.db.repo.Repo,
+) -> Result<vmate_blood.core.connect.queue.ConnectQueue, str> needs { std.sys.Env, std.sys.Dns, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client } {
+    let candidates = Vec.new<vmate_blood.core.connect.queue.Candidate>()
+    match args.config {
+        .Some(raw) => {
+            let path = vmate_blood.core.paths.expand(raw.clone()) catch { _ => { raw.clone() } }
+            let locator = vmate_blood.core.geo.new_locator(settings.ipinfo_token.clone())
+            let lookup = vmate_blood.core.geo.country_for_config(mut locator, mut repo, path.clone()) catch { e => { return .Err("$e") } }
+            let country = vmate_blood.core.country.text(lookup.country)
+            if country == "UNKNOWN" {
+                vmate_blood.cli.print.out("warning: could not determine country for $path\n")
+            }
+            if args.strict_filter && !vmate_blood.core.filter.matches(settings.filter, country.clone()) {
+                return .Err("config $path (country $country) does not match filter ${vmate_blood.core.filter.display(settings.filter)}")
+            }
+            let existing = vmate_blood.core.db.repo.config_by_path(mut repo, path.clone()) catch { e => { return .Err("$e") } }
+            let id = match existing {
+                .Some(cfg) => cfg.id
+                .None => 0i64
+            }
+            candidates.push(vmate_blood.core.connect.queue.Candidate { id: id, path: path.clone(), country: country.clone() })
+        }
+        .None => {}
+    }
+    let stored = vmate_blood.core.db.repo.connect_candidates(mut repo, settings.filter, cooldown_secs) catch { e => { return .Err("$e") } }
+    for cfg in stored {
+        let candidate = vmate_blood.core.connect.queue.candidate_of(cfg)
+        let seen = false
+        for existing in candidates.clone() {
+            if existing.path == candidate.path {
+                seen = true
+            }
+        }
+        if !seen {
+            candidates.push(candidate)
+        }
+    }
+    .Ok(vmate_blood.core.connect.queue.new(move candidates))
+}
+
+/// Drive the core connect service over `queue` with console reporting,
+/// owning the shutdown watcher and the cleanup sweep for the session.
+pub fn run_session(
+    settings: vmate_blood.cli.settings.Settings,
+    move queue: vmate_blood.core.connect.queue.ConnectQueue,
+    options: vmate_blood.core.connect.service.ConnectOptions,
+    cell: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
+    verbose: u64,
+) -> Result<(), str> needs {
+    std.sys.Clock,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Signals,
+    std.sys.Stdio,
+    std.tasks.Tasks,
+    vmate_blood.core.system.killer.ProcessKiller,
+    vmate_blood.core.system.killer.ProcessRegistry,
+} {
+    vmate_blood.core.system.killer.ProcessKiller.set_killall_enabled(settings.killall_enabled)
+    provide { ConsoleHost(verbose > 0u64) } {
+        let source = std.tasks.CancelSource.new()
+        let token = std.tasks.CancelSource.token(source)
+        let watcher = match vmate_blood.core.system.signal.open_shutdown_watcher() {
+            .Ok(opened) => .Some(opened)
+            .Err(_) => .None
+        }
+        let outcome = vmate_blood.core.connect.service.run(move queue, options, cell, settings.openvpn_bin.clone(), token, watcher)
+        std.tasks.CancelSource.close(move source)
+        outcome
+    }
+}
+
+/// `vmate-cli connect`: elevate, resolve, queue, and run the session.
+pub fn run(
+    settings: vmate_blood.cli.settings.Settings,
+    args: vmate_blood.cli.args.ConnectArgs,
+    verbose: u64,
+) -> Result<(), str> needs {
+    std.sys.Clock,
+    std.sys.Dns,
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.ProcSys,
+    std.sys.Random,
+    std.sys.Signals,
+    std.sys.Stdio,
+    std.tasks.Tasks,
+    http.Client,
+    vmate_blood.core.system.killer.ProcessKiller,
+    vmate_blood.core.system.killer.ProcessRegistry,
+} {
+    let elevated = require_elevation("run OpenVPN connections".clone(), settings.no_elevate)
+    match elevated {
+        .Err(message) => { return .Err(message) }
+        .Ok(()) => {}
+    }
+    if settings.save_defaults {
+        let path = vmate_blood.core.paths.settings_path() catch { _ => { return .Err("cannot resolve the settings path") } }
+        return persist_connect_defaults(args, path)
+    }
+    let us = vmate_blood.core.settings.load()
+    let resolved = resolve_connect(us, args)
+    let repo = match vmate_blood.cli.db.open_db(settings.db_path.clone()) {
+        .Ok(found) => found
+        .Err(message) => { return .Err(message) }
+    }
+    let queued = build_queue(settings, args, resolved.cooldown_secs, mut repo)
+    let queue = match queued {
+        .Ok(found) => found
+        .Err(message) => {
+            vmate_blood.core.db.repo.close(move repo)
+            return .Err(message)
+        }
+    }
+    let cell = vmate_blood.cli.db.cell_of(move repo)
+    if vmate_blood.core.connect.queue.is_empty(queue) {
+        if vmate_blood.core.filter.is_empty(settings.filter) {
+            vmate_blood.cli.print.out("No connectable configs in history. Run `vmate-cli scan <dir>` to discover and store configs first.\n")
+        } else {
+            let flag = std.text.replace(vmate_blood.core.filter.display(settings.filter), ", ".clone(), ",".clone())
+            vmate_blood.cli.print.out("No connectable configs matched filter: ${vmate_blood.core.filter.display(settings.filter)}. Run `vmate-cli scan <dir> --filter $flag` to find matching configs.\n")
+        }
+        vmate_blood.cli.db.close_cell(move cell)
+        return .Ok(())
+    }
+    let options = vmate_blood.core.connect.service.ConnectOptions {
+        connect_timeout_ns: resolved.connect_timeout_ns
+        connect_stability_grace_ns: resolved.stability_grace_ns
+        retry_count: resolved.retry_count
+        killall_enabled: settings.killall_enabled
+    }
+    let outcome = run_session(settings, move queue, options, cell, verbose)
+    vmate_blood.cli.db.close_cell(move cell)
+    outcome
+}

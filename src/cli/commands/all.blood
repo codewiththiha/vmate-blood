@@ -1,0 +1,102 @@
+/// `vmate-cli all`: scan, store, then connect using only the fresh
+/// scan's filtered matches, mirroring the Rust command.
+///
+/// Elevation happens first, then the save-defaults short circuit
+/// persists both the scan and the connect flag sets. Without
+/// `--no-connect` the session runs over exactly the matches the scan
+/// just printed, looked up in the same repository the scan stored to.
+namespace vmate_blood.cli.commands.all
+
+/// `vmate-cli all`: the shared scan pipeline, then the connect session.
+pub fn run(
+    settings: vmate_blood.cli.settings.Settings,
+    args: vmate_blood.cli.args.AllArgs,
+    verbose: u64,
+) -> Result<(), str> needs {
+    std.os.Libc,
+    std.sys.Clock,
+    std.sys.Dns,
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.ProcSys,
+    std.sys.Random,
+    std.sys.Signals,
+    std.sys.Stdio,
+    std.tasks.Tasks,
+    http.Client,
+    vmate_blood.core.ovpn.process.VpnTester,
+    vmate_blood.core.scan.report.ScanProgress,
+    vmate_blood.core.system.killer.ProcessKiller,
+    vmate_blood.core.system.killer.ProcessRegistry,
+} {
+    let elevated = vmate_blood.cli.commands.connect.require_elevation("run OpenVPN tests and connections".clone(), settings.no_elevate)
+    match elevated {
+        .Err(message) => { return .Err(message) }
+        .Ok(()) => {}
+    }
+    if settings.save_defaults {
+        let path = vmate_blood.core.paths.settings_path() catch { _ => { return .Err("cannot resolve the settings path") } }
+        let scanned = vmate_blood.cli.commands.scan.persist_defaults(args.scan, path.clone())
+        match scanned {
+            .Err(message) => { return .Err(message) }
+            .Ok(()) => {}
+        }
+        return vmate_blood.cli.commands.connect.persist_connect_defaults(args.connect, path)
+    }
+    let us = vmate_blood.core.settings.load()
+    let resolved = vmate_blood.cli.commands.connect.resolve_connect(us, args.connect)
+    let piped = vmate_blood.cli.commands.scan.pipeline(settings, args.scan, verbose)
+    let result = match piped {
+        .Ok(found) => found
+        .Err(message) => { return .Err(message) }
+    }
+    if args.no_connect {
+        vmate_blood.cli.db.close_cell(move result.cell)
+        return .Ok(())
+    }
+    if result.report.matched_configs.is_empty() {
+        vmate_blood.cli.print.out("\nNo successful configs matched filter: ${vmate_blood.core.filter.display(settings.filter)}\n")
+        vmate_blood.cli.db.close_cell(move result.cell)
+        return .Ok(())
+    }
+    let found = candidates_of(result.report.matched_configs.clone(), result.cell)
+    let candidates = match found {
+        .Ok(list) => list
+        .Err(message) => {
+            vmate_blood.cli.db.close_cell(move result.cell)
+            return .Err(message)
+        }
+    }
+    let queue = vmate_blood.core.connect.queue.new(move candidates)
+    let options = vmate_blood.core.connect.service.ConnectOptions {
+        connect_timeout_ns: resolved.connect_timeout_ns
+        connect_stability_grace_ns: resolved.stability_grace_ns
+        retry_count: resolved.retry_count
+        killall_enabled: settings.killall_enabled
+    }
+    let outcome = vmate_blood.cli.commands.connect.run_session(settings, move queue, options, result.cell, verbose)
+    vmate_blood.cli.db.close_cell(move result.cell)
+    outcome
+}
+
+/// The connect candidates for a scan's fresh matches, with history ids
+/// resolved through the shared repository cell (0 when unstored).
+fn candidates_of(matches: Vec<vmate_blood.core.scan.report.ScanMatch>, cell: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>) -> Result<Vec<vmate_blood.core.connect.queue.Candidate>, str> needs { std.sys.Fs } {
+    std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, Result<Vec<vmate_blood.core.connect.queue.Candidate>, str>>(cell, |mut repo: vmate_blood.core.db.repo.Repo| {
+        let candidates = Vec.new<vmate_blood.core.connect.queue.Candidate>()
+        for found in matches {
+            let existing = vmate_blood.core.db.repo.config_by_path(mut repo, found.path.clone()) catch { e => { return .Err("$e") } }
+            let id = match existing {
+                .Some(cfg) => cfg.id
+                .None => 0i64
+            }
+            candidates.push(vmate_blood.core.connect.queue.Candidate {
+                id: id
+                path: found.path.clone()
+                country: vmate_blood.core.country.text(found.country)
+            })
+        }
+        .Ok(candidates)
+    })
+}
