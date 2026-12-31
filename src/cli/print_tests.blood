@@ -1,0 +1,35 @@
+/// Tests for `vmate_blood.cli.print`: the ASCII table rendering, the
+/// decimal text helpers and the OSC 52 copy payload.
+namespace vmate_blood.cli.print
+
+test "print: table pads every column to its widest cell" {
+    let headers = Vec.new<str>()
+    headers.push("Check".clone())
+    headers.push("Status".clone())
+    let row = Vec.new<str>()
+    row.push("WAL mode".clone())
+    row.push("ok".clone())
+    let rows = Vec.new<Vec<str>>()
+    rows.push(row)
+    let text = table(headers, rows)
+    assert text == "+----------+--------+\n| Check    | Status |\n+----------+--------+\n| WAL mode | ok     |\n+----------+--------+\n"
+}
+
+test "print: decimal text" {
+    assert u64_text(0u64) == "0"
+    assert u64_text(438u64) == "438"
+    assert i64_text(42i64) == "42"
+    assert i64_text(-1i64) == "-1"
+}
+
+test "print: copy writes the OSC 52 payload to /dev/tty" {
+    provide { std.sys.MemFs } {
+        let outcome = copy_text("hello".clone())
+        match outcome {
+            .Ok(method) => { assert method == "OSC 52" }
+            .Err(message) => { std.test.fail_msg("copy failed: $message") }
+        }
+        let written = std.sys.Fs.read_text("/dev/tty") ?? std.test.fail_msg("read tty")
+        assert written.contains("]52;c;aGVsbG8=")
+    }
+}

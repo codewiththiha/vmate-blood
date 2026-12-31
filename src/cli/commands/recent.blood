@@ -1,0 +1,117 @@
+/// `vmate-cli recent`: show previously successful configs.
+///
+/// The interactive TUI belongs to the GUI phase, so every path here is
+/// the plain one: a `--copy-first` shortcut, otherwise an ASCII table
+/// (Country / Path / Last Success / Successes), then the optional export
+/// of everything matching the filter. Built-in configs show under their
+/// display name, exactly as the original's plain table does.
+namespace vmate_blood.cli.commands.recent
+
+/// The `last_success_at` text trimmed to `YYYY-MM-DD HH:MM`, or `-`.
+pub fn last_success_text(at: Option<str>) -> str {
+    match at {
+        .Some(t) => {
+            if t.len() < 16u64 {
+                "-".clone()
+            } else {
+                let day = t[0..10].clone()
+                let time = t[11..16].clone()
+                "$day $time"
+            }
+        }
+        .None => "-".clone()
+    }
+}
+
+/// The plain table of `entries`, with built-in display names.
+pub fn table_text(entries: Vec<vmate_blood.core.db.models.StoredConfig>) -> str needs { std.sys.Env } {
+    let headers = Vec.new<str>()
+    headers.push("Country".clone())
+    headers.push("Path".clone())
+    headers.push("Last Success".clone())
+    headers.push("Successes".clone())
+    let rows = Vec.new<Vec<str>>()
+    for entry in entries {
+        let country = entry.country.clone()
+        let path = match vmate_blood.core.builtin.display_name(entry.path.clone()) {
+            .Some(name) => name
+            .None => entry.path.clone()
+        }
+        let last = last_success_text(entry.last_success_at.clone())
+        let successes = vmate_blood.cli.print.i64_text(entry.success_count)
+        let row = Vec.new<str>()
+        row.push(country)
+        row.push(path)
+        row.push(last)
+        row.push(successes)
+        rows.push(row)
+    }
+    vmate_blood.cli.print.table(headers, rows)
+}
+
+/// Run the recent command: copy-first, the plain table, then the export.
+pub fn run(settings: vmate_blood.cli.settings.Settings, args: vmate_blood.cli.args.RecentArgs) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } {
+    let repo = match vmate_blood.cli.db.open_db(settings.db_path.clone()) {
+        .Ok(found) => found
+        .Err(message) => { return .Err(message) }
+    }
+    let limit: Option<i64> = if args.all { .None } else { .Some(args.limit.to_i64()) }
+    let listed = try vmate_blood.core.db.repo.list_recent(mut repo, settings.filter, limit, 0i64)
+    let entries = match listed {
+        .Ok(found) => found
+        .Err(e) => {
+            vmate_blood.core.db.repo.close(move repo)
+            return .Err("$e")
+        }
+    }
+    if entries.len() == 0u64 {
+        if vmate_blood.core.filter.is_empty(settings.filter) {
+            vmate_blood.cli.print.outline("No successful configs found. Run `vmate-cli scan` first.")
+        } else {
+            let shown = vmate_blood.core.filter.display(settings.filter)
+            vmate_blood.cli.print.outline("No successful configs matched filter: $shown")
+        }
+        vmate_blood.core.db.repo.close(move repo)
+        return .Ok(())
+    }
+    if args.copy_first {
+        let first = match entries.get_cloned(0u64) {
+            .Some(entry) => entry.path.clone()
+            .None => "".clone()
+        }
+        match vmate_blood.cli.print.copy_text(first.clone()) {
+            .Ok(method) => {
+                vmate_blood.cli.print.outline("Copied: $first ($method)")
+            }
+            .Err(e) => {
+                vmate_blood.cli.print.outline("copy failed: $e")
+            }
+        }
+        vmate_blood.core.db.repo.close(move repo)
+        return .Ok(())
+    }
+    vmate_blood.cli.print.out(table_text(entries))
+    match args.export {
+        .Some(dir) => {
+            let dest = match try vmate_blood.core.paths.expand(dir) {
+                .Ok(expanded) => expanded
+                .Err(_) => dir.clone()
+            }
+            let result = match vmate_blood.cli.commands.export.export_from_repo(mut repo, settings.filter, dest) {
+                .Ok(found) => found
+                .Err(message) => {
+                    vmate_blood.core.db.repo.close(move repo)
+                    return .Err(message)
+                }
+            }
+            vmate_blood.cli.print.outline("")
+            let exported = result.exported
+            let total = result.total
+            let dest_text = result.dest.clone()
+            vmate_blood.cli.print.outline("Exported $exported of $total configs to $dest_text")
+        }
+        .None => {}
+    }
+    vmate_blood.core.db.repo.close(move repo)
+    .Ok(())
+}

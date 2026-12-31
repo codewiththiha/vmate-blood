@@ -276,6 +276,15 @@ pub fn count_configs(mut repo: Repo, status: vmate_blood.core.db.models.ConfigSt
     }
 }
 
+/// The database journal mode (`wal` for the file databases opened here).
+pub fn journal_mode(mut repo: Repo) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let set = repo.db.query("PRAGMA journal_mode")?
+    match set.rows.get_view(0) {
+        .Some(row) => col_text(row, 0) ?? "unknown".clone()
+        .None => "unknown".clone()
+    }
+}
+
 /// Record a successful connection, bumping `success_count`. Returns the row id.
 pub fn record_success(
     mut repo: Repo,

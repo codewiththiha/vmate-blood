@@ -1,0 +1,60 @@
+/// Tests for `vmate_blood.cli.commands.doctor`: the check list keeps the
+/// original order and reports a healthy in-memory environment.
+namespace vmate_blood.cli.commands.doctor
+
+/// A fixed environment with a test home directory.
+fn test_env() -> std.sys.EnvMap {
+    std.sys.EnvMap.from([("HOME".clone(), "/tmp/home".clone())]) ?? std.sys.EnvMap.empty()
+}
+
+/// The settings the doctor tests inspect.
+fn test_settings() -> vmate_blood.cli.settings.Settings {
+    vmate_blood.cli.settings.Settings {
+        db_path: "/tmp/doctor-test.db".clone()
+        openvpn_bin: "openvpn".clone()
+        killall_enabled: false
+        no_elevate: false
+        ipinfo_token: .None
+        filter: vmate_blood.core.filter.new()
+        save_defaults: false
+    }
+}
+
+/// The status of the row labelled `label`, or empty when absent.
+fn status_of(rows: Vec<Vec<str>>, label: str) -> str {
+    for row in rows {
+        let name = row.get_cloned(0u64) ?? "".clone()
+        if name == label {
+            return row.get_cloned(1u64) ?? "".clone()
+        }
+    }
+    "".clone()
+}
+
+test "doctor: checks list fifteen rows in the original order" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Env.Fixed(test_env()), std.sys.Random.Fixed } {
+        let rows = checks(test_settings())
+        assert rows.len() == 15u64
+        let first = rows.get_cloned(0u64) ?? Vec.new<str>()
+        assert (first.get_cloned(0u64) ?? "".clone()) == "OpenVPN binary (openvpn)"
+        assert status_of(rows.clone(), "WAL mode") == "ok"
+        assert status_of(rows.clone(), "DB success count") == "0"
+        assert status_of(rows.clone(), "DB failed count") == "0"
+        assert status_of(rows.clone(), "Home") == "/tmp/home"
+        assert status_of(rows.clone(), "Config dir") == "/tmp/home/.config/vmate-cli"
+        assert status_of(rows.clone(), "Clipboard") == "OSC 52 fallback"
+        assert status_of(rows.clone(), "ipinfo token") == "default (free key)"
+        assert status_of(rows.clone(), "killall -9 openvpn") == "disabled (per-process cleanup)"
+        assert status_of(rows.clone(), "Root") == "no"
+    }
+}
+
+test "doctor: run prints the table" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Env.Fixed(test_env()), std.sys.Random.Fixed, std.sys.Stdio.Capture } {
+        run(test_settings())
+        let text = std.sys.Stdio.Capture.stdout_text() ?? std.test.fail_msg("capture")
+        assert text.contains("WAL mode")
+        assert text.contains("DB success count")
+        assert text.contains("Platform")
+    }
+}

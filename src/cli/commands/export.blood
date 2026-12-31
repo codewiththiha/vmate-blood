@@ -1,0 +1,65 @@
+/// `vmate-cli export`: export successful configs, mirroring the Rust
+/// command.
+///
+/// The stored successes are narrowed by the country filter first, then
+/// the core export service copies them under deduplicated,
+/// country-prefixed names.
+namespace vmate_blood.cli.commands.export
+
+/// The `(path, country)` pairs worth exporting under `filter`.
+pub fn pairs_from(
+    configs: Vec<vmate_blood.core.db.models.StoredConfig>,
+    filter: vmate_blood.core.filter.CountryFilter,
+) -> Vec<(str, str)> {
+    let pairs = Vec.new<(str, str)>()
+    for config in configs {
+        if vmate_blood.core.filter.matches(filter, config.country.clone()) {
+            pairs.push((config.path.clone(), config.country.clone()))
+        }
+    }
+    pairs
+}
+
+/// Export every successful config matching `filter` into `dest`.
+pub fn export_from_repo(
+    mut repo: vmate_blood.core.db.repo.Repo,
+    filter: vmate_blood.core.filter.CountryFilter,
+    dest: str,
+) -> Result<vmate_blood.core.export.service.ExportResult, str> needs { std.sys.Env, std.sys.Fs } {
+    let loaded = try vmate_blood.core.db.repo.all_successful(mut repo)
+    let configs = match loaded {
+        .Ok(found) => found
+        .Err(e) => { return .Err("$e") }
+    }
+    let pairs = pairs_from(configs, filter)
+    let exported = try vmate_blood.core.export.service.export_pairs(pairs, dest)
+    match exported {
+        .Ok(result) => .Ok(result)
+        .Err(e) => .Err(vmate_blood.core.export.service.error_text(e))
+    }
+}
+
+/// Run the export command and print its one-line summary.
+pub fn run(settings: vmate_blood.cli.settings.Settings, args: vmate_blood.cli.args.ExportArgs) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } {
+    let repo = match vmate_blood.cli.db.open_db(settings.db_path.clone()) {
+        .Ok(found) => found
+        .Err(message) => { return .Err(message) }
+    }
+    let dest = match try vmate_blood.core.paths.expand(args.out.clone()) {
+        .Ok(expanded) => expanded
+        .Err(_) => args.out.clone()
+    }
+    let result = match export_from_repo(mut repo, settings.filter, dest) {
+        .Ok(found) => found
+        .Err(message) => {
+            vmate_blood.core.db.repo.close(move repo)
+            return .Err(message)
+        }
+    }
+    vmate_blood.core.db.repo.close(move repo)
+    let exported = result.exported
+    let total = result.total
+    let dest_text = result.dest.clone()
+    vmate_blood.cli.print.outline("Exported $exported of $total configs to $dest_text")
+    .Ok(())
+}

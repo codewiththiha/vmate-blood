@@ -202,3 +202,12 @@ test "repo: delete removes config" {
         close(move repo)
     }
 }
+
+test "repo: journal mode reports the pragma" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let repo = open_memory()?
+        errdefer close(move repo)
+        assert journal_mode(mut repo)? == "memory"
+        close(move repo)
+    }
+}

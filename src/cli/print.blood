@@ -1,0 +1,135 @@
+/// Shared terminal output helpers for the CLI layer: plain tables and
+/// clipboard copy via OSC 52.
+///
+/// Tables render as padded ASCII grids, the plain-text counterpart of the
+/// tables the original drew with a table widget. Clipboard copy writes the
+/// OSC 52 escape to `/dev/tty` when available, so a redirected stdout does
+/// not swallow it, exactly like the original fallback.
+namespace vmate_blood.cli.print
+
+/// Write `text` to stdout, dropping any write failure.
+pub fn out(text: str) -> () needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(text) catch { _ => { } }
+}
+
+/// Write `text` plus a newline to stdout.
+pub fn outline(text: str) -> () needs { std.sys.Stdio } {
+    out("$text\n")
+}
+
+/// Write `text` plus a newline to stderr; never fails.
+pub fn errline(text: str) -> () needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+}
+
+/// The decimal text of `n`.
+pub fn u64_text(n: u64) -> str {
+    let out = "".clone()
+    std.text.push_u64(mut out, n)
+    out
+}
+
+/// The decimal text of `n`, with a minus sign when negative.
+pub fn i64_text(n: i64) -> str {
+    if n < 0i64 {
+        let body = u64_text((0i64 - n).to_u64())
+        "-$body"
+    } else {
+        u64_text(n.to_u64())
+    }
+}
+
+/// One border line for the given column widths.
+fn border(widths: Vec<u64>) -> str {
+    let out = "+".clone()
+    let index = 0u64
+    while index < widths.len() {
+        let width = widths.get_cloned(index) ?? 0u64
+        let fill = 0u64
+        while fill < width + 2u64 {
+            out.push("-")
+            fill = fill + 1u64
+        }
+        out.push("+")
+        index = index + 1u64
+    }
+    out.push("\n")
+    out
+}
+
+/// One padded table row.
+fn row_line(cells: Vec<str>, widths: Vec<u64>) -> str {
+    let parts = Vec.new<str>()
+    let index = 0u64
+    while index < widths.len() {
+        let width = widths.get_cloned(index) ?? 0u64
+        let cell = cells.get_cloned(index) ?? "".clone()
+        let padded = " ".clone()
+        padded.push(cell)
+        while padded.len() < width + 1u64 {
+            padded.push(" ")
+        }
+        padded.push(" ")
+        parts.push(padded)
+        index = index + 1u64
+    }
+    let joined = std.text.join(parts, "|")
+    "|$joined|\n"
+}
+
+/// Render a plain ASCII table with a header row and body rows.
+pub fn table(headers: Vec<str>, rows: Vec<Vec<str>>) -> str {
+    let widths = Vec.new<u64>()
+    let h = 0u64
+    while h < headers.len() {
+        let cell = headers.get_cloned(h) ?? "".clone()
+        widths.push(cell.len())
+        h = h + 1u64
+    }
+    let r = 0u64
+    while r < rows.len() {
+        let row = rows.get_cloned(r) ?? Vec.new<str>()
+        let c = 0u64
+        while c < row.len() && c < widths.len() {
+            let cell = row.get_cloned(c) ?? "".clone()
+            let current = widths.get_cloned(c) ?? 0u64
+            if cell.len() > current {
+                widths[c] = cell.len()
+            }
+            c = c + 1u64
+        }
+        r = r + 1u64
+    }
+    let out = "".clone()
+    out.push(border(widths.clone()))
+    out.push(row_line(headers, widths.clone()))
+    out.push(border(widths.clone()))
+    let r2 = 0u64
+    while r2 < rows.len() {
+        let row = rows.get_cloned(r2) ?? Vec.new<str>()
+        out.push(row_line(row, widths.clone()))
+        r2 = r2 + 1u64
+    }
+    out.push(border(widths))
+    out
+}
+
+/// Copy `text` through OSC 52, preferring `/dev/tty`.
+///
+/// The escape is built as bytes: ESC, `]52;c;`, the base64 text, BEL.
+pub fn copy_text(text: str) -> Result<str, str> needs { std.sys.Stdio, std.sys.Fs } {
+    let encoded = std.enc.base64_str(std.bytes.of_str(text), std.enc.Base64.Standard)
+    let payload = std.bytes.Bytes.new()
+    payload.push(27u8)
+    payload.push_str("]52;c;")
+    payload.push_str(encoded)
+    payload.push(7u8)
+    std.sys.Fs.write("/dev/tty".clone(), payload.view_of()) catch {
+        _ => {
+            std.sys.Stdio.write_out(payload.view_of()) catch {
+                _ => { return .Err("cannot open /dev/tty for OSC 52 copy".clone()) }
+            }
+        }
+    }
+    .Ok("OSC 52".clone())
+}

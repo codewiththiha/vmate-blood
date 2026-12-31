@@ -1,0 +1,71 @@
+/// Tests for `vmate_blood.cli.commands.completions`: shell names, the
+/// generated scripts, install targets and the install run.
+namespace vmate_blood.cli.commands.completions
+
+/// A fixed environment with a test home directory.
+fn test_env() -> std.sys.EnvMap {
+    std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
+}
+
+test "completions: shell names" {
+    match shell_from_name("bash".clone()) {
+        .Ok(.Bash) => {}
+        _ => { std.test.fail_msg("bash should parse") }
+    }
+    match shell_from_name("zsh".clone()) {
+        .Ok(.Zsh) => {}
+        _ => { std.test.fail_msg("zsh should parse") }
+    }
+    match shell_from_name("fish".clone()) {
+        .Ok(.Fish) => {}
+        _ => { std.test.fail_msg("fish should parse") }
+    }
+    match shell_from_name("powershell".clone()) {
+        .Ok(_) => { std.test.fail_msg("powershell should be refused") }
+        .Err(message) => { assert message.contains("invalid shell") }
+    }
+}
+
+test "completions: scripts name the binary" {
+    assert script_for(cli.Shell.Bash).contains("vmate-cli")
+    assert script_for(cli.Shell.Zsh).contains("vmate-cli")
+    assert script_for(cli.Shell.Fish).contains("vmate-cli")
+}
+
+test "completions: zsh falls back to ~/.zfunc without a brew dir" {
+    provide { std.sys.MemFs } {
+        let candidates = Vec.new<str>()
+        candidates.push("/opt/homebrew/share/zsh-completions".clone())
+        let target = zsh_target("/home/tester".clone(), candidates)
+        assert target.fallback
+        assert target.dest == "/home/tester/.zfunc/_vmate-cli"
+    }
+}
+
+test "completions: install writes the bash script and announces it" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.Stdio.Capture } {
+        let outcome = run("bash".clone(), false)
+        match outcome {
+            .Ok(()) => {}
+            .Err(message) => { std.test.fail_msg("install failed: $message") }
+        }
+        let dest = "/home/tester/.local/share/bash-completion/completions/vmate-cli"
+        let exists = std.sys.Fs.exists(dest.clone()) ?? std.test.fail_msg("exists")
+        assert exists
+        let text = std.sys.Stdio.Capture.stdout_text() ?? std.test.fail_msg("capture")
+        assert text.contains("Installed bash completion for vmate-cli to $dest")
+        assert text.contains("Restart your shell")
+    }
+}
+
+test "completions: print sends the fish script to stdout" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.Stdio.Capture } {
+        let outcome = run("fish".clone(), true)
+        match outcome {
+            .Ok(()) => {}
+            .Err(message) => { std.test.fail_msg("print failed: $message") }
+        }
+        let text = std.sys.Stdio.Capture.stdout_text() ?? std.test.fail_msg("capture")
+        assert text.contains("vmate-cli")
+    }
+}

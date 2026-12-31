@@ -1,0 +1,184 @@
+/// `vmate-cli doctor`: check the environment, mirroring the Rust command.
+///
+/// The checks render in the original order as a plain table. Two rows are
+/// approximations forced by the Blood standard library: the clipboard row
+/// always reports the OSC 52 fallback (Blood has no system-clipboard API,
+/// and OSC 52 is what our copy uses), and the DB-access row judges
+/// writability from the `st_mode` permission bits, because Blood's `Stat`
+/// carries no owner or `access(2)` answer.
+namespace vmate_blood.cli.commands.doctor
+
+/// The check rows, in display order: each row is `[check, status]`.
+pub fn checks(settings: vmate_blood.cli.settings.Settings) -> Vec<Vec<str>> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } {
+    let rows = Vec.new<Vec<str>>()
+    let bin_name = settings.openvpn_bin.clone()
+    let bin_label = "OpenVPN binary ($bin_name)"
+    rows.push([bin_label, status_text(binary_exists(settings.openvpn_bin.clone()))])
+    rows.push(["killall".clone(), status_text(binary_exists("killall".clone()))])
+
+    let db_path = settings.db_path.clone()
+    let db_label = "SQLite DB ($db_path)"
+    let opened = try vmate_blood.core.db.repo.open(db_path.clone())
+    match opened {
+        .Ok(repo) => {
+            rows.push([db_label.clone(), "ok".clone()])
+            let mode_out = try vmate_blood.core.db.repo.journal_mode(mut repo)
+            match mode_out {
+                .Ok(mode) => {
+                    let lowered = std.text.ascii_lower_str(mode.clone())
+                    if lowered == "wal" {
+                        rows.push(["WAL mode".clone(), "ok".clone()])
+                    } else {
+                        let unexpected = "unexpected ($mode)"
+                        rows.push(["WAL mode".clone(), unexpected])
+                    }
+                }
+                .Err(e) => {
+                    let failure = "error: $e"
+                    rows.push(["WAL mode".clone(), failure])
+                }
+            }
+            let success = count_or_minus_one(mut repo, vmate_blood.core.db.models.ConfigStatus.Success)
+            let failed = count_or_minus_one(mut repo, vmate_blood.core.db.models.ConfigStatus.Failed)
+            rows.push(["DB success count".clone(), vmate_blood.cli.print.i64_text(success)])
+            rows.push(["DB failed count".clone(), vmate_blood.cli.print.i64_text(failed)])
+            vmate_blood.core.db.repo.close(move repo)
+        }
+        .Err(e) => {
+            let failure = "error: $e"
+            rows.push([db_label, failure])
+        }
+    }
+
+    rows.push(["Root".clone(), vmate_blood.core.system.root.root_summary()])
+    rows.push(["Platform".clone(), platform_text()])
+    let home = match std.sys.Env.var_non_empty("HOME") {
+        .Some(value) => value
+        .None => "-".clone()
+    }
+    rows.push(["Home".clone(), home])
+    let config_dir = match try vmate_blood.core.paths.config_dir() {
+        .Ok(dir) => dir
+        .Err(e) => {
+            let detail = vmate_blood.core.paths.error_text(e)
+            "error: $detail"
+        }
+    }
+    rows.push(["Config dir".clone(), config_dir])
+    rows.push(["DB access".clone(), storage_status(db_path)])
+    let terminal = if std.sys.Stdio.is_tty(1) { "interactive".clone() } else { "piped".clone() }
+    rows.push(["Terminal".clone(), terminal])
+    rows.push(["Clipboard".clone(), "OSC 52 fallback".clone()])
+    let token = match settings.ipinfo_token {
+        .Some(_) => "present".clone()
+        .None => "default (free key)".clone()
+    }
+    rows.push(["ipinfo token".clone(), token])
+    let killall = if settings.killall_enabled {
+        "enabled (--killall)".clone()
+    } else {
+        "disabled (per-process cleanup)".clone()
+    }
+    rows.push(["killall -9 openvpn".clone(), killall])
+    rows
+}
+
+/// Run the doctor command: print the checks as a table.
+pub fn run(settings: vmate_blood.cli.settings.Settings) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } {
+    let headers = Vec.new<str>()
+    headers.push("Check".clone())
+    headers.push("Status".clone())
+    vmate_blood.cli.print.out(vmate_blood.cli.print.table(headers, checks(settings)))
+}
+
+/// `ok` when `found`, else `missing`.
+fn status_text(found: bool) -> str {
+    if found {
+        "ok".clone()
+    } else {
+        "missing".clone()
+    }
+}
+
+/// Whether `name` resolves on `PATH`, by running `which`.
+fn binary_exists(name: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("which")
+    cmd.args.push(name)
+    let outcome = try std.sys.Process.run_status(cmd)
+    match outcome {
+        .Ok(out) => {
+            match out.status {
+                .Code { code } => code == 0u8
+                _ => false
+            }
+        }
+        .Err(_) => false
+    }
+}
+
+/// How many configs carry `status`, or -1 when the count fails.
+fn count_or_minus_one(
+    mut repo: vmate_blood.core.db.repo.Repo,
+    status: vmate_blood.core.db.models.ConfigStatus,
+) -> i64 needs { std.sys.Fs } {
+    let counted = try vmate_blood.core.db.repo.count_configs(mut repo, status)
+    match counted {
+        .Ok(n) => n
+        .Err(_) => -1i64
+    }
+}
+
+/// The operating system and CPU architecture, `os / arch`.
+fn platform_text() -> str {
+    let os_name = match std.os.target() {
+        .Linux => "linux"
+        .MacOs => "macos"
+        .Windows => "windows"
+        .Wasm => "wasm"
+    }
+    let arch = match std.os.host_arch_raw() {
+        .Some(.X86_64) => "x86_64"
+        .Some(.Aarch64) => "aarch64"
+        .None => "unknown"
+    }
+    "$os_name / $arch"
+}
+
+/// Whether the database — and the directory holding it — can be used by the
+/// current user, judged from permission bits (see the module note).
+fn storage_status(db_path: str) -> str needs { std.sys.Fs } {
+    let dir = parent_of(db_path.clone())
+    if dir_blocked(dir.clone()) {
+        return "blocked ($dir is not writable)"
+    }
+    let stat = try std.sys.Fs.lstat(db_path)
+    match stat {
+        .Err(_) => "ok (not created yet)".clone()
+        .Ok(st) => {
+            if st.mode != 0u16 && (st.mode & 438u16) == 0u16 {
+                "read-only (owned by uid unknown) — fix with: sudo chown -R \"$(id -u):$(id -g)\" $dir"
+            } else {
+                "ok".clone()
+            }
+        }
+    }
+}
+
+/// The parent directory of `path`, or `.` when it has none.
+fn parent_of(path: str) -> str {
+    let parent = std.path.parent(path) catch { _ => { return ".".clone() } }
+    if parent.is_empty() {
+        ".".clone()
+    } else {
+        parent
+    }
+}
+
+/// Whether `dir` exists but grants no write permission to anyone.
+fn dir_blocked(dir: str) -> bool needs { std.sys.Fs } {
+    let stat = try std.sys.Fs.lstat(dir)
+    match stat {
+        .Err(_) => true
+        .Ok(st) => st.mode != 0u16 && (st.mode & 146u16) == 0u16
+    }
+}

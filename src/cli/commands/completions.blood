@@ -1,0 +1,123 @@
+/// `vmate-cli completions`: generate or install shell completions,
+/// mirroring the Rust command.
+///
+/// Scripts come from the Blood `cli` generator over this package's own
+/// command spec, so they complete exactly the flags the binary accepts.
+/// The install locations and activation messages match the original:
+/// bash and fish under the home completion dirs, zsh into an existing
+/// Homebrew `zsh-completions` dir when one is present, else `~/.zfunc`.
+namespace vmate_blood.cli.commands.completions
+
+/// Where an install writes, and whether zsh fell back to `~/.zfunc`.
+pub struct CompletionTarget {
+    dest: str
+    fallback: bool
+}
+
+/// The shell a completion name selects; anything else is refused.
+pub fn shell_from_name(name: str) -> Result<cli.Shell, str> {
+    match name {
+        "bash" => .Ok(cli.Shell.Bash)
+        "zsh" => .Ok(cli.Shell.Zsh)
+        "fish" => .Ok(cli.Shell.Fish)
+        _ => .Err("invalid shell '$name'; expected one of: bash, zsh, fish")
+    }
+}
+
+/// The completion script for `shell`, generated from the CLI spec.
+pub fn script_for(shell: cli.Shell) -> str {
+    let spec = cli.describe<vmate_blood.cli.args.Cli>("vmate-cli")
+    cli.complete(spec, shell)
+}
+
+/// The install target for `shell` under `home`.
+pub fn target_for(shell: cli.Shell, home: str) -> Result<CompletionTarget, str> needs { std.sys.Fs } {
+    match shell {
+        .Bash => {
+            let dir = std.path.join(home, ".local/share/bash-completion/completions")
+            .Ok(CompletionTarget { dest: std.path.join(dir, "vmate-cli"), fallback: false })
+        }
+        .Fish => {
+            let dir = std.path.join(home, ".config/fish/completions")
+            .Ok(CompletionTarget { dest: std.path.join(dir, "vmate-cli.fish"), fallback: false })
+        }
+        .Zsh => {
+            let candidates = Vec.new<str>()
+            candidates.push("/opt/homebrew/share/zsh-completions".clone())
+            candidates.push("/usr/local/share/zsh-completions".clone())
+            .Ok(zsh_target(home, candidates))
+        }
+    }
+}
+
+/// The zsh target: the first existing Homebrew dir, else `~/.zfunc`.
+pub fn zsh_target(home: str, candidates: Vec<str>) -> CompletionTarget needs { std.sys.Fs } {
+    for dir in candidates {
+        let candidate = std.path.join(dir, "_vmate-cli")
+        if path_exists(candidate.clone()) {
+            return CompletionTarget { dest: candidate, fallback: false }
+        }
+    }
+    CompletionTarget { dest: std.path.join(home, ".zfunc/_vmate-cli"), fallback: true }
+}
+
+/// Install the completion script for `shell_name`, or print it when
+/// `print_script` is set.
+pub fn run(shell_name: str, print_script: bool) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let shell = match shell_from_name(shell_name.clone()) {
+        .Ok(found) => found
+        .Err(message) => { return .Err(message) }
+    }
+    if print_script {
+        vmate_blood.cli.print.out(script_for(shell))
+        return .Ok(())
+    }
+    let home = match std.sys.Env.var_non_empty("HOME") {
+        .Some(value) => value
+        .None => ".".clone()
+    }
+    let target = match target_for(shell, home) {
+        .Ok(found) => found
+        .Err(message) => { return .Err(message) }
+    }
+    let parent = std.path.parent(target.dest.clone()) catch { _ => { return .Err("cannot determine completions directory".clone()) } }
+    std.sys.Fs.make_dir_all(parent) catch { e => { return .Err("cannot create completions directory: $e") } }
+    let dest = target.dest.clone()
+    std.sys.Fs.write(dest.clone(), std.bytes.of_str(script_for(shell))) catch { e => { return .Err("cannot write completions to $dest: $e") } }
+    let label = shell_label(shell)
+    vmate_blood.cli.print.outline("Installed $label completion for vmate-cli to $dest")
+    match shell {
+        .Zsh => {
+            if target.fallback {
+                vmate_blood.cli.print.outline("Add to ~/.zshrc before compinit:  fpath=(~/.zfunc $fpath)  then restart your shell.")
+            } else {
+                vmate_blood.cli.print.outline("Restart your shell (or run `compinit`) to activate.")
+            }
+        }
+        .Bash => {
+            vmate_blood.cli.print.outline("Restart your shell (or run `source ~/.bashrc`). If bash-completion is not installed, add to ~/.bashrc:  source <(vmate-cli completions bash --print)")
+        }
+        .Fish => {
+            vmate_blood.cli.print.outline("Restart fish to activate.")
+        }
+    }
+    .Ok(())
+}
+
+/// The lowercase shell name, as the original prints it.
+fn shell_label(shell: cli.Shell) -> str {
+    match shell {
+        .Bash => "bash".clone()
+        .Zsh => "zsh".clone()
+        .Fish => "fish".clone()
+    }
+}
+
+/// Whether `path` exists.
+fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    let found = try std.sys.Fs.exists(path)
+    match found {
+        .Ok(value) => value
+        .Err(_) => false
+    }
+}

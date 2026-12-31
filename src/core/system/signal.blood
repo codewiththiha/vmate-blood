@@ -100,3 +100,17 @@ pub fn cancel_on_shutdown(cancel: std.tasks.CancelToken)
     let _ = shutdown_signal()
     cancel.cancel()
 }
+
+/// Poll `watcher` without blocking: the shutdown reason when a signal is
+/// already pending, else `.None`.
+///
+/// This is the loop-friendly probe the blocking `shutdown_reason` is not:
+/// a monitor that already wakes every slice can ask here instead of
+/// parking a task on `wait`.
+pub fn poll_shutdown(watcher: std.sys.SignalWatcher) -> Option<ShutdownReason> needs { std.sys.Signals } {
+    let got = try std.sys.Signals.try_recv(watcher)
+    match got {
+        .Ok(.Some(signal)) => .Some(reason_of(signal))
+        _ => .None
+    }
+}

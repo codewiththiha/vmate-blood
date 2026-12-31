@@ -41,3 +41,38 @@ pub fn command_label(command: UserCommand) -> str {
         .Quit => "quit".clone()
     }
 }
+
+/// The UI surface the connect service drives, mirroring the Rust
+/// `ConnectHost` trait.
+///
+/// Every method is synchronous and best-effort: the original host renders
+/// state, shows transient notices, forwards verbose output lines, copies
+/// text and polls for a user command without blocking. The interactive
+/// terminal host belongs to the GUI phase; the CLI layer provides the
+/// plain reporting host, tests provide scripted ones.
+pub shareable service ConnectHost default ConnectHost.Quiet {
+    /// Render a state change.
+    fn status(status: vmate_blood.core.connect.state.ConnectionStatus);
+    /// Show a transient message.
+    fn notify(message: str);
+    /// Show a verbose OpenVPN output line.
+    fn log(line: str);
+    /// Copy text to the clipboard.
+    fn copy(text: str);
+    /// Poll for a user command without blocking.
+    fn poll_command() -> Option<UserCommand>;
+    /// Restore the terminal when the session ends.
+    fn finish();
+}
+
+/// A host that says and does nothing: the core default, replaced by the
+/// CLI layer's plain host (or a scripted test host) wherever the service
+/// is provided.
+pub layer ConnectHost.Quiet: ConnectHost {
+    fn status(status: vmate_blood.core.connect.state.ConnectionStatus) { }
+    fn notify(message: str) { }
+    fn log(line: str) { }
+    fn copy(text: str) { }
+    fn poll_command() -> Option<UserCommand> { .None }
+    fn finish() { }
+}

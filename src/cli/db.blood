@@ -1,0 +1,25 @@
+/// Shared database opening for the CLI commands: one place that turns a
+/// repository failure into the message the top level prints.
+///
+/// Commands borrow the repository cell from here and hand it back through
+/// `close_cell`, so the open/close pairing lives in exactly one module.
+namespace vmate_blood.cli.db
+
+/// Open the database at `path`, mapping any failure to its message.
+pub fn open_db(path: str) -> Result<vmate_blood.core.db.repo.Repo, str> needs { std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Process } {
+    let opened = try vmate_blood.core.db.repo.open(path)
+    match opened {
+        .Ok(repo) => .Ok(repo)
+        .Err(e) => .Err("$e")
+    }
+}
+
+/// Wrap an opened repository in the shareable cell the scan service wants.
+pub fn cell_of(repo: vmate_blood.core.db.repo.Repo) -> std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>> {
+    std.sync.Shared.new_mutex<vmate_blood.core.db.repo.Repo>(repo)
+}
+
+/// Close the repository behind `cell`, consuming the cell.
+pub fn close_cell(cell: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>) needs { std.sys.Fs } {
+    std.sync.Shared.release_mutex_with(move cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
+}

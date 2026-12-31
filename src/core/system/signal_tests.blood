@@ -64,3 +64,21 @@ test "signal: the reason text names the cause" {
     assert reason_text(.Term) == "terminated"
     assert reason_text(.Hangup) == "terminal closed"
 }
+
+test "signal: poll sees a pending signal without blocking" {
+    provide { std.sys.Signals.Test } {
+        match watcher() {
+            .Some(watcher) => {
+                assert poll_shutdown(watcher).is_none()
+                std.sys.Signals.Test.inject(.Term)
+                match poll_shutdown(watcher) {
+                    .Some(reason) => { assert reason == .Term }
+                    .None => { std.test.fail_msg("poll missed the injected signal") }
+                }
+                let closed = try std.sys.SignalWatcher.close(move watcher)
+                let _ = closed
+            }
+            .None => {}
+        }
+    }
+}
