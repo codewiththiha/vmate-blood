@@ -73,7 +73,7 @@ test "recent: last success trims to minutes" {
 }
 
 test "recent: table shows country, path, time and successes" {
-    provide { std.sys.Env.Fixed(test_env()) } {
+    provide { std.sys.Env.Fixed(test_env()), std.sys.Stdio.Capture } {
         let entries = Vec.new<vmate_blood.core.db.models.StoredConfig>()
         entries.push(stored("/tmp/jp_one.ovpn".clone(), "JP".clone(), 3i64))
         let text = table_text(entries)

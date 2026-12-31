@@ -61,6 +61,7 @@ test "print: table pads hyperlinks by visible width" {
     expected.push(border.clone())
     expected.push("| Path                 |\n".clone())
     expected.push(border.clone())
+    expected.push("| /tmp/plain-long.ovpn |\n".clone())
     expected.push("| ".clone())
     expected.push(link)
     expected.push("        |\n".clone())

@@ -106,6 +106,23 @@ pub struct PipelineResult {
     cell: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>
 }
 
+/// The progress-bar prefix: `Scanning`, or `Filter: ...` joined.
+fn bar_prefix(filter: [str]) -> str {
+    if filter.is_empty() {
+        return "Scanning".clone()
+    }
+    let joined = "".clone()
+    let first = true
+    for f in filter.view_of() {
+        if !first {
+            joined.push(", ")
+        }
+        joined.push(f)
+        first = false
+    }
+    "Filter: $joined"
+}
+
 /// The full scan orchestration, mirroring `scan_pipeline`: DB opening,
 /// option resolution, the scan itself, cancellation trimming, the report
 /// and the export hook. The caller owns the returned cell.
@@ -147,6 +164,15 @@ pub fn pipeline(
     let locator = vmate_blood.core.geo.new_locator(settings.ipinfo_token.clone())
     let source = std.tasks.CancelSource.new()
     let token = std.tasks.CancelSource.token(source)
+    let interactive = vmate_blood.cli.ui.term.interactive()
+    let poller = if interactive && !args.no_progress {
+        let stop_src = std.tasks.CancelSource.new()
+        let stop_token = std.tasks.CancelSource.token(stop_src)
+        let task = vmate_blood.cli.ui.scan_input.start(token, stop_token)
+        .Some((task, stop_src, stop_token))
+    } else {
+        .None
+    }
     let options = vmate_blood.core.scan.report.ScanOptions {
         dir: dir
         limit: resolved.1
@@ -157,12 +183,26 @@ pub fn pipeline(
         no_save: args.no_save
         filter: vmate_blood.core.filter.copy(settings.filter)
     }
-    let outcome = if verbose == 0u64 {
+    let use_bar = interactive && !args.no_progress && verbose == 0u64
+    let outcome = if use_bar {
+        let state = std.sync.Shared.new_mutex(vmate_blood.cli.ui.progress.new_state(bar_prefix(vmate_blood.core.filter.copy(settings.filter))))
+        provide { vmate_blood.cli.ui.progress.BarProgress(state) } {
+            vmate_blood.core.scan.service.scan(options, cell, move locator, token)
+        }
+    } else if verbose == 0u64 {
         vmate_blood.core.scan.service.scan(options, cell, move locator, token)
     } else {
         provide { VerboseProgress } {
             vmate_blood.core.scan.service.scan(options, cell, move locator, token)
         }
+    }
+    match poller {
+        .Some((task, stop_src, stop_token)) => {
+            std.tasks.CancelToken.cancel(stop_token)
+            std.tasks.Task.join_ok(move task)
+            std.tasks.CancelSource.close(move stop_src)
+        }
+        .None => { }
     }
     let report = match outcome {
         .Err(message) => {

@@ -1,12 +1,13 @@
 /// Tests for `vmate_blood.cli.ui.hyperlink`: absolute paths become OSC 8
 /// file links with percent-encoded URLs, relative paths return nothing,
 /// and the escape framing matches the Rust `url` crate output shape.
+/// Byte-level assertions keep the tests independent of terminal output.
 namespace vmate_blood.cli.ui.hyperlink
 
 /// The link text, or empty when there is none.
 fn text_of(link: Option<str>) -> str {
     match link {
-        .Some(s) => s
+        .Some(s) => s.clone()
         .None => "".clone()
     }
 }

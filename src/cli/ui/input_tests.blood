@@ -1,6 +1,7 @@
 /// Tests for `vmate_blood.cli.ui.input`: the key-to-command mapping keeps
 /// the Rust contract — press-only delivery, Ctrl+C and `q`/Escape quit
 /// (plain `c` is copy, not quit), and the n/r/c/v/? command keys.
+/// Covers release filtering and non-key events.
 namespace vmate_blood.cli.ui.input
 
 /// A key event for `code` with modifiers `mods` and event `kind`.

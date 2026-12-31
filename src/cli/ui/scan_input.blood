@@ -1,0 +1,105 @@
+/// Interactive scan cancellation: terminal keys and shutdown signals,
+/// polled on a background task while the scan runs.
+///
+/// Mirrors the Rust `ScanInput` + signal task pair: raw-mode key polling
+/// (`q`, Escape, Ctrl+C) and SIGINT/SIGTERM/SIGHUP all cancel the scan
+/// token. The poller opens its own terminal host and signal watcher
+/// inside the fork, so nothing linear crosses the boundary; it exits
+/// when the stop token is cancelled (or immediately, signals aside, when
+/// the streams are not a terminal).
+namespace vmate_blood.cli.ui.scan_input
+
+/// Drain every complete event in `input` into quit checks.
+fn drain(mut scr: terminal.Screen, input: [u8], cancel: std.tasks.CancelToken) {
+    loop {
+        let ev = terminal.Screen.read_event(mut scr, input)
+        if ev is terminal.Event.None {
+            break
+        }
+        match vmate_blood.cli.ui.input.command_for_event(ev) {
+            .Some(.Quit) => { cancel.cancel() }
+            _ => { }
+        }
+    }
+}
+
+/// The poll loop: keys when interactive, signals always, until `stop`.
+fn poll_loop(cancel: std.tasks.CancelToken, stop: std.tasks.CancelToken) needs {
+    std.os.ExitCleanup,
+    std.os.Libc,
+    std.sys.Env,
+    std.sys.Signals,
+    std.tasks.Tasks,
+    terminal.HostSys,
+} {
+    let watcher: Option<std.sys.SignalWatcher> = match std.sys.Signals.open(vmate_blood.core.system.signal.watched_signals()) {
+        .Ok(w) => .Some(w)
+        .Err(_) => .None
+    }
+    let mut host = terminal.Host.open()
+    let tty = terminal.Host.is_tty(host)
+    let no_color = match std.sys.Env.var_non_empty("NO_COLOR") {
+        .Some(_) => true
+        .None => false
+    }
+    let caps = terminal.caps_for_env(
+        std.sys.Env.var_non_empty("TERM") ?? "xterm".clone(),
+        std.sys.Env.var_non_empty("COLORTERM") ?? "".clone(),
+        .None,
+        std.sys.Env.var_non_empty("TERM_PROGRAM"),
+        no_color,
+    )
+    let mut scr = terminal.Screen.from_caps(caps, .Dark, 80u16, 24u16)
+    let buf: [u8; 64] = [0; 64]
+    let live = tty
+    loop {
+        if std.tasks.CancelToken.is_cancelled(stop) {
+            break
+        }
+        match watcher {
+            .Some(w) => {
+                match vmate_blood.core.system.signal.poll_shutdown(w) {
+                    .Some(_) => { cancel.cancel() }
+                    .None => { }
+                }
+            }
+            .None => { }
+        }
+        if live {
+            let until = std.perf.now_ns() + 100000000u64
+            let n = terminal.Host.read(mut host, until, mut buf)
+            if n > 0 {
+                terminal.Screen.keys_from_host(mut scr, host)
+                drain(mut scr, buf[0..n.to_u64()], cancel)
+            } else if n == 0 {
+                terminal.Screen.keys_from_start(mut scr)
+                drain(mut scr, buf[0..0u64], cancel)
+            } else {
+                // Read failed/EOF (terminal already restored): stop.
+                break
+            }
+        } else {
+            std.tasks.CancelToken.wait_timeout(stop, 50000000u64)
+        }
+    }
+    terminal.Host.close(move host)
+    match watcher {
+        .Some(w) => {
+            match std.sys.SignalWatcher.close(move w) {
+                .Ok(_) => { }
+                .Err(_) => { }
+            }
+        }
+        .None => { }
+    }
+}
+
+/// Start the poller on a background task; the caller cancels `stop` and
+/// joins the task to restore the terminal before continuing.
+pub fn start(cancel: std.tasks.CancelToken, stop: std.tasks.CancelToken) -> std.tasks.Task<(), std.NoError> needs { std.tasks.Tasks } {
+    fork {
+        provide { std.os.ExitCleanup, std.os.Libc, std.sys.Signals.Live, terminal.HostSys } {
+            poll_loop(cancel, stop)
+        }
+    }
+}

@@ -1,0 +1,22 @@
+/// Tests for `vmate_blood.cli.ui.progress`: the hand-drawn indicatif
+/// line keeps the Rust template shape — 14-wide right-aligned prefix,
+/// 40-cell `#`/`-` bar, right-aligned percent, and the
+/// `tested | ok | matched` counts message.
+/// Covers empty scans (no division by zero) and full completion.
+namespace vmate_blood.cli.ui.progress
+
+test "progress: empty scan shows zero percent" {
+    assert bar_line("Scanning", 0u64, 0u64, 0u64, 0u64) == "      Scanning [----------------------------------------]   0% tested 0 | ok 0 | matched 0"
+}
+
+test "progress: halfway bar fills twenty cells" {
+    assert bar_line("Scanning", 10u64, 5u64, 3u64, 1u64) == "      Scanning [####################--------------------]  50% tested 5 | ok 3 | matched 1"
+}
+
+test "progress: completion fills the bar" {
+    assert bar_line("Filter: US", 4u64, 4u64, 4u64, 2u64) == "    Filter: US [########################################] 100% tested 4 | ok 4 | matched 2"
+}
+
+test "progress: overrun clamps to a full bar" {
+    assert bar_line("Scanning", 2u64, 9u64, 9u64, 0u64) == "      Scanning [########################################] 450% tested 9 | ok 9 | matched 0"
+}
