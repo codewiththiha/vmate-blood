@@ -117,11 +117,10 @@ pub fn carried_environment() -> Vec<str> needs { std.sys.Env } {
 
 /// Whether the run may prompt the user (an interactive terminal).
 ///
-/// Blood's `std.os` does not expose `isatty`, so this reports false and the
-/// caller must treat a non-interactive run as "cannot prompt for a password".
-/// The CLI layer decides whether to elevate at all.
-pub fn interactive() -> bool {
-    false
+/// Both standard streams must be terminals, mirroring the Rust `is_terminal`
+/// pair: a redirected run cannot answer a password prompt.
+pub fn interactive() -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
 }
 
 /// Hand ownership of `path` back to the user who invoked `sudo`.
@@ -201,7 +200,7 @@ pub fn elevation_disabled(no_elevate: bool) -> bool needs { std.sys.Env } {
 /// Re-executing under `sudo` happens in the CLI layer, which owns the process
 /// exit; this function only decides whether elevation is required and
 /// permitted.
-pub fn require_root_for(context: str, no_elevate: bool) -> Result<str, RootError> needs { std.sys.Env } {
+pub fn require_root_for(context: str, no_elevate: bool) -> Result<str, RootError> needs { std.sys.Env, std.sys.Stdio } {
     if is_root() {
         return .Ok("ok".clone())
     }

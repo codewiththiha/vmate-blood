@@ -2,8 +2,8 @@
 ///
 /// Rust declares a `ConnectHost` trait here; Blood gets the same seam as
 /// a shareable `ConnectHost` service over the `UserCommand` vocabulary.
-/// The interactive terminal host belongs to the GUI phase: the CLI layer
-/// provides the plain reporting host and tests provide scripted ones.
+/// The CLI layer provides the interactive terminal host on a tty and
+/// the plain reporting host otherwise; tests provide scripted ones.
 namespace vmate_blood.core.connect.host
 
 /// A user command produced by the interactive UI.
@@ -48,9 +48,9 @@ pub fn command_label(command: UserCommand) -> str {
 ///
 /// Every method is synchronous and best-effort: the original host renders
 /// state, shows transient notices, forwards verbose output lines, copies
-/// text and polls for a user command without blocking. The interactive
-/// terminal host belongs to the GUI phase; the CLI layer provides the
-/// plain reporting host, tests provide scripted ones.
+/// text and polls for a user command without blocking. The CLI layer
+/// provides the interactive terminal host or the plain reporting host;
+/// tests provide scripted ones.
 pub shareable service ConnectHost default ConnectHost.Quiet {
     /// Render a state change.
     fn status(status: vmate_blood.core.connect.state.ConnectionStatus);

@@ -77,7 +77,7 @@ pub fn run(
         retry_count: resolved.retry_count
         killall_enabled: settings.killall_enabled
     }
-    let outcome = vmate_blood.cli.commands.connect.run_session(settings, move queue, options, result.cell, verbose)
+    let outcome = vmate_blood.cli.commands.connect.run_session(settings, move queue, options, result.cell, verbose, args.connect.no_interactive)
     vmate_blood.cli.db.close_cell(move result.cell)
     outcome
 }

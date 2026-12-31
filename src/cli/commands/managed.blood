@@ -215,7 +215,7 @@ fn session(uuid: str, watcher: Option<std.sys.SignalWatcher>) -> Result<(), str>
 
 /// `vmate-cli managed <uuid>`: refuse off Linux, validate, then run the
 /// owned session with confirmed teardown.
-pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
+pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Stdio, terminal.HostSys } {
     match std.os.target() {
         .Linux => {}
         _ => { return .Err("managed requires Linux NetworkManager; raw connect remains available") }
@@ -244,37 +244,73 @@ pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { st
         .Ok(true) => { return .Err("profile is already active; refusing to take ownership of another session") }
         .Ok(false) => {}
     }
-    provide { vmate_blood.cli.commands.connect.ConsoleHost(false) } {
-        let watcher: Option<std.sys.SignalWatcher> = match vmate_blood.core.system.signal.open_shutdown_watcher() {
-            .Ok(opened) => .Some(opened)
-            .Err(_) => .None
-        }
-        let result = session(args.uuid.clone(), watcher)
-        match watcher {
-            .Some(w) => { let _ = try std.sys.Signals.close(move w) }
-            .None => {}
-        }
-        let torn_down = run_nm(down_args(args.uuid.clone()))
-        let closed = match torn_down {
-            .Ok(_) => true
-            .Err(_) => {
-                match is_active(args.uuid.clone()) {
-                    .Ok(false) => true
-                    _ => false
+    if vmate_blood.cli.ui.term.interactive() {
+        let (state, phase) = vmate_blood.cli.ui.connect.open_state("".clone(), false)
+        provide { vmate_blood.cli.ui.connect.ConnectTui(state, phase) } {
+            let watcher: Option<std.sys.SignalWatcher> = match vmate_blood.core.system.signal.open_shutdown_watcher() {
+                .Ok(opened) => .Some(opened)
+                .Err(_) => .None
+            }
+            let result = session(args.uuid.clone(), watcher)
+            match watcher {
+                .Some(w) => { let _ = try std.sys.Signals.close(move w) }
+                .None => {}
+            }
+            let torn_down = run_nm(down_args(args.uuid.clone()))
+            let closed = match torn_down {
+                .Ok(_) => true
+                .Err(_) => {
+                    match is_active(args.uuid.clone()) {
+                        .Ok(false) => true
+                        _ => false
+                    }
                 }
             }
+            if !closed {
+                lease_down(args.uuid.clone())
+            }
+            vmate_blood.core.connect.host.ConnectHost.finish()
+            match result {
+                .Err(message) => { return .Err(message.clone()) }
+                .Ok(()) => {}
+            }
+            if !closed {
+                return .Err("NetworkManager did not confirm VPN teardown")
+            }
+            .Ok(())
         }
-        if !closed {
-            lease_down(args.uuid.clone())
+    } else {
+        provide { vmate_blood.cli.commands.connect.ConsoleHost(false) } {
+            let watcher: Option<std.sys.SignalWatcher> = match vmate_blood.core.system.signal.open_shutdown_watcher() {
+                .Ok(opened) => .Some(opened)
+                .Err(_) => .None
+            }
+            let result = session(args.uuid.clone(), watcher)
+            match watcher {
+                .Some(w) => { let _ = try std.sys.Signals.close(move w) }
+                .None => {}
+            }
+            let torn_down = run_nm(down_args(args.uuid.clone()))
+            let closed = match torn_down {
+                .Ok(_) => true
+                .Err(_) => {
+                    match is_active(args.uuid.clone()) {
+                        .Ok(false) => true
+                        _ => false
+                    }
+                }
+            }
+            if !closed {
+                lease_down(args.uuid.clone())
+            }
+            vmate_blood.core.connect.host.ConnectHost.finish()
+            match result {
+                .Err(message) => { return .Err(message.clone()) }
+                .Ok(()) => {}
+            }
+            if !closed {
+                return .Err("NetworkManager did not confirm VPN teardown")
+            }
+            .Ok(())
         }
-        vmate_blood.core.connect.host.ConnectHost.finish()
-        match result {
-            .Err(message) => { return .Err(message.clone()) }
-            .Ok(()) => {}
-        }
-        if !closed {
-            return .Err("NetworkManager did not confirm VPN teardown")
-        }
-        .Ok(())
-    }
-}
+    }}

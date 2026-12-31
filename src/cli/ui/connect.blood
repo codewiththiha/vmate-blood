@@ -1,0 +1,460 @@
+/// Interactive connect screen: the Rust `ui::connect::ConnectTui` host.
+///
+/// Renders the connection status (state, config, uptime, filter), a
+/// transient message line with a three-second TTL, the verbose OpenVPN
+/// log pane, and the key footer, while polling the terminal for user
+/// commands on a 100 ms tick. The model updates are pure functions over
+/// the state cell so headless tests can drive every transition; the
+/// linear terminal host and runtime live in a phase cell, taken out for
+/// each render/poll and put back, mirroring the original's ownership.
+namespace vmate_blood.cli.ui.connect
+
+/// How long transient messages stay visible (the Rust `MESSAGE_TTL`).
+pub fn message_ttl_ns() -> u64 {
+    3000000000u64
+}
+
+/// How often the screen redraws while waiting for a key (render cap).
+pub fn render_interval_ns() -> u64 {
+    100000000u64
+}
+
+/// Maximum retained verbose log lines (the Rust ring size).
+pub fn log_cap() -> u64 {
+    200u64
+}
+
+/// Which kind of transient overlay is showing, if any.
+pub enum TransientKind {
+    /// No overlay; the status message (or nothing) shows.
+    None
+    /// The fading "Connected successfully to X" confirmation.
+    Connected
+    /// A user-facing notice from `notify`/`copy`; survives switches.
+    Notice
+}
+
+/// The connect model: status, transient, log ring, and session flags.
+pub struct ConnectState {
+    status: vmate_blood.core.connect.state.ConnectionStatus
+    connected_since_ns: u64
+    has_connected_since: bool
+    transient_kind: TransientKind
+    transient_text: str
+    transient_shown_ns: u64
+    verbose: bool
+    filter: str
+    log: Vec<str>
+    finished: bool
+}
+
+/// The linear terminal resources, taken out per render/poll and returned.
+pub struct Phase {
+    host: Option<terminal.Host>
+    scr: Option<terminal.Screen>
+    rt: Option<tui.Runtime<u8>>
+}
+
+/// A render-ready snapshot of the state (all derived text resolved).
+pub struct PaintSnap {
+    state_line: str
+    state_color: u8
+    config_line: str
+    uptime_line: str
+    filter_line: str
+    message: str
+    verbose: bool
+    log_lines: Vec<str>
+}
+
+/// Two-digit zero-padded decimal text of `n`.
+fn pad2(n: u64) -> str {
+    let text = vmate_blood.cli.print.u64_text(n)
+    if text.len() < 2u64 {
+        "0$text"
+    } else {
+        text
+    }
+}
+
+/// `HH:MM:SS` for an elapsed span in nanoseconds (Rust `format_duration`).
+pub fn format_uptime(elapsed_ns: u64) -> str {
+    let secs = elapsed_ns / 1000000000u64
+    let hours = pad2(secs / 3600u64)
+    let minutes = pad2((secs % 3600u64) / 60u64)
+    let seconds = pad2(secs % 60u64)
+    "$hours:$minutes:$seconds"
+}
+
+/// The status the session starts from before the service reports.
+fn initial_status() -> vmate_blood.core.connect.state.ConnectionStatus {
+    vmate_blood.core.connect.state.ConnectionStatus {
+        connected: false
+        candidate: .None
+        message: "".clone()
+        filter: "".clone()
+    }
+}
+
+/// A fresh state cell for tests and for `open_state` to fill with a host.
+pub fn new_state(filter: str, verbose: bool) -> ConnectState {
+    ConnectState {
+        status: initial_status()
+        connected_since_ns: 0u64
+        has_connected_since: false
+        transient_kind: .None
+        transient_text: "".clone()
+        transient_shown_ns: 0u64
+        verbose: verbose
+        filter: filter
+        log: Vec.new<str>()
+        finished: false
+    }
+}
+
+/// The country for the header line: the candidate's code or `-`.
+fn country_text(status: vmate_blood.core.connect.state.ConnectionStatus) -> str {
+    match status.candidate.clone() {
+        .Some(candidate) => candidate.country.clone()
+        .None => "-".clone()
+    }
+}
+
+/// Resolve the snapshot to paint, expiring a stale transient first.
+pub fn snapshot(mut st: ConnectState, now_ns: u64) -> PaintSnap {
+    if st.transient_kind != .None && now_ns >= st.transient_shown_ns && now_ns - st.transient_shown_ns >= message_ttl_ns() {
+        st.transient_kind = .None
+        st.transient_text = "".clone()
+    }
+    let connected = st.status.connected
+    let state_line = if connected {
+        "Connected: ${country_text(st.status.clone())}"
+    } else {
+        "Connecting: ${country_text(st.status.clone())}"
+    }
+    let file_name = match st.status.candidate.clone() {
+        .Some(candidate) => vmate_blood.core.connect.queue.file_name(candidate)
+        .None => "-".clone()
+    }
+    let uptime = if st.has_connected_since && now_ns >= st.connected_since_ns {
+        format_uptime(now_ns - st.connected_since_ns)
+    } else {
+        "00:00:00".clone()
+    }
+    let message = match st.transient_kind {
+        .None => {
+            if connected {
+                "".clone()
+            } else {
+                st.status.message.clone()
+            }
+        }
+        _ => st.transient_text.clone()
+    }
+    let log_lines = if st.verbose {
+        st.log.clone()
+    } else {
+        Vec.new<str>()
+    }
+    PaintSnap {
+        state_line: state_line
+        state_color: if connected { 2u8 } else { 3u8 }
+        config_line: "Config : $file_name"
+        uptime_line: "Uptime : $uptime"
+        filter_line: "Filter : ${st.filter.clone()}"
+        message: message
+        verbose: st.verbose
+        log_lines: log_lines
+    }
+}
+
+/// Apply a service status report, mirroring the Rust state transitions.
+pub fn apply_status(mut st: ConnectState, status: vmate_blood.core.connect.state.ConnectionStatus, now_ns: u64) {
+    if status.connected && !st.has_connected_since {
+        st.connected_since_ns = now_ns
+        st.has_connected_since = true
+    } else if !status.connected {
+        st.has_connected_since = false
+    }
+    let was_connected = st.status.connected
+    st.status = status
+    if st.status.connected {
+        let country = country_text(st.status.clone())
+        st.transient_kind = .Connected
+        st.transient_text = "Connected successfully to $country"
+        st.transient_shown_ns = now_ns
+    } else if was_connected && st.transient_kind == .Connected {
+        st.transient_kind = .None
+        st.transient_text = "".clone()
+    }
+}
+
+/// Apply a `notify` message: persistent status text plus a Notice overlay.
+pub fn apply_notify(mut st: ConnectState, message: str, now_ns: u64) {
+    st.status.message = message.clone()
+    st.transient_kind = .Notice
+    st.transient_text = message
+    st.transient_shown_ns = now_ns
+}
+
+/// Append a verbose log line, dropping the oldest past the 200-line ring.
+pub fn apply_log(mut st: ConnectState, line: str) {
+    st.log.push(line)
+    if st.log.len() > log_cap() {
+        let out = Vec.new<str>()
+        let mut index = st.log.len() - log_cap()
+        while index < st.log.len() {
+            match st.log.get_cloned(index) {
+                .Some(kept) => { out.push(kept) }
+                .None => { }
+            }
+            index = index + 1u64
+        }
+        st.log = out
+    }
+}
+
+/// Yellow-bold footer key span style (reversed with the whole footer).
+fn key_style() -> tui.Style {
+    tui.Style { foreground: ui.tokens.PackedColor.ansi(3u8), bold: true, reverse: true }
+}
+
+/// Plain reversed footer label style.
+fn label_style() -> tui.Style {
+    tui.Style { reverse: true }
+}
+
+/// Paint one frame from a snapshot (pure; safe for headless capture).
+pub fn paint(snap: PaintSnap, mut v: tui.View<u8>) {
+    let state_style = tui.Style { foreground: ui.tokens.PackedColor.ansi(snap.state_color), bold: true }
+    let message_style = tui.Style { foreground: ui.tokens.PackedColor.ansi(7u8), dim: true }
+    let log_style = tui.Style { foreground: ui.tokens.PackedColor.ansi(8u8) }
+    let key = key_style()
+    let label = label_style()
+    v.col_keyed("root", width: .Fill, height: .Fill, gap: 0u8) { v =>
+        v.rich() { v =>
+            v.span(snap.state_line.clone(), state_style)
+        }
+        v.text(snap.config_line.clone())
+        v.text(snap.uptime_line.clone())
+        v.text(snap.filter_line.clone())
+        v.text("")
+        v.rich() { v =>
+            v.span(snap.message.clone(), message_style)
+        }
+        if snap.verbose {
+            v.col(height: .Fill) { v =>
+                for line in snap.log_lines.clone() {
+                    v.rich() { v =>
+                        v.span(line.clone(), log_style)
+                    }
+                }
+            }
+        }
+        v.rich() { v =>
+            v.span("[n]", key)
+            v.span(" next  ", label)
+            v.span("[r]", key)
+            v.span(" reconnect  ", label)
+            v.span("[c]", key)
+            v.span(" copy  ", label)
+            v.span("[v]", key)
+            v.span(" verbose  ", label)
+            v.span("[q]", key)
+            v.span(" quit", label)
+        }
+    }
+}
+
+/// The terminal capabilities for this process environment.
+fn env_caps() -> terminal.Caps needs { std.sys.Env } {
+    let no_color = match std.sys.Env.var_non_empty("NO_COLOR") {
+        .Some(_) => true
+        .None => false
+    }
+    terminal.caps_for_env(
+        std.sys.Env.var_non_empty("TERM") ?? "xterm".clone(),
+        std.sys.Env.var_non_empty("COLORTERM") ?? "".clone(),
+        .None,
+        std.sys.Env.var_non_empty("TERM_PROGRAM"),
+        no_color,
+    )
+}
+
+/// Open the real terminal host, runtime, and state for a session.
+///
+/// The returned phase owns the linear host; the caller provides the
+/// `ConnectTui` layer over both cells and the host draws immediately.
+pub fn open_state(filter: str, verbose: bool) -> (std.sync.Shared<std.sync.Mutex<ConnectState>>, std.sync.Shared<std.sync.Mutex<Phase>>) needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, terminal.HostSys } {
+    let cfg = tui.RunConfig {}
+    let host = tui.open_host(cfg)
+    let size = terminal.Host.size(host)
+    let cols = if size.ws_col > 0u16 { size.ws_col } else { 80u16 }
+    let rows = if size.ws_row > 0u16 { size.ws_row } else { 24u16 }
+    let caps = env_caps()
+    let rt = tui.Runtime.new<u8>(cols, rows, .Dark, caps, cfg)
+    let scr = terminal.Screen.from_caps(caps, .Dark, cols, rows)
+    let state = std.sync.Shared.new_mutex(new_state(filter, verbose))
+    let phase = std.sync.Shared.new_mutex(Phase { host: .Some(host), scr: .Some(scr), rt: .Some(rt) })
+    draw_now(state, phase)
+    (state, phase)
+}
+
+/// A headless state/phase pair (no host): draws paint into the runtime
+/// only, so tests can capture frames without a terminal.
+pub fn headless_state(filter: str, verbose: bool) -> (std.sync.Shared<std.sync.Mutex<ConnectState>>, std.sync.Shared<std.sync.Mutex<Phase>>) {
+    let caps = terminal.caps_for_env("xterm-256color".clone(), "truecolor".clone(), .None, .None, false)
+    let rt = tui.Runtime.new<u8>(80u16, 24u16, .Dark, caps, tui.RunConfig {})
+    let state = std.sync.Shared.new_mutex(new_state(filter, verbose))
+    let phase = std.sync.Shared.new_mutex(Phase { host: .None, scr: .None, rt: .Some(rt) })
+    (state, phase)
+}
+
+/// Render the current snapshot and flush it to the host when present.
+pub fn draw_now(state: std.sync.Shared<std.sync.Mutex<ConnectState>>, phase: std.sync.Shared<std.sync.Mutex<Phase>>) needs { std.os.ExitCleanup, std.os.Libc, terminal.HostSys } {
+    let now = std.perf.now_ns()
+    let snap = std.sync.Shared.with_mutex<ConnectState, PaintSnap>(state, |mut st: ConnectState| snapshot(mut st, now))
+    std.sync.Shared.with_mutex<Phase, ()>(phase, |mut ph: Phase| {
+        match ph.rt {
+            .Some(rt) => {
+                match ph.host {
+                    .Some(host) => {
+                        let size = terminal.Host.size(host)
+                        if size.ws_col > 0u16 && size.ws_row > 0u16 && (rt.cols != size.ws_col || rt.rows != size.ws_row) {
+                            tui.Runtime.resize(mut rt, size.ws_col, size.ws_row)
+                        }
+                        tui.Runtime.render(mut rt, now, |mut v| paint(snap, mut v))
+                        tui.Runtime.flush(mut rt, mut host)
+                        ph.host = .Some(host)
+                    }
+                    .None => {
+                        tui.Runtime.render(mut rt, now, |mut v| paint(snap, mut v))
+                    }
+                }
+                ph.rt = .Some(rt)
+            }
+            .None => { }
+        }
+    })
+}
+
+/// Drain decoded events from the screen buffer to the first user command.
+fn drain_scr(mut scr: terminal.Screen, input: [u8]) -> Option<vmate_blood.core.connect.host.UserCommand> {
+    loop {
+        let ev = terminal.Screen.read_event(mut scr, input)
+        if ev is terminal.Event.None {
+            return .None
+        }
+        match vmate_blood.cli.ui.input.command_for_event(ev) {
+            .Some(cmd) => { return .Some(cmd) }
+            .None => { }
+        }
+    }
+}
+
+/// Poll the terminal for up to one render interval for a user command.
+///
+/// A decoded key command wins immediately (flipping the local verbose
+/// flag on ToggleVerbose, like the Rust host); a timeout redraws so the
+/// uptime advances and returns no command.
+pub fn poll_once(state: std.sync.Shared<std.sync.Mutex<ConnectState>>, phase: std.sync.Shared<std.sync.Mutex<Phase>>) -> Option<vmate_blood.core.connect.host.UserCommand> needs { std.os.ExitCleanup, std.os.Libc, terminal.HostSys } {
+    let found = std.sync.Shared.with_mutex<Phase, Option<vmate_blood.core.connect.host.UserCommand>>(phase, |mut ph: Phase| {
+        match ph.host {
+            .Some(host) => {
+                match ph.scr {
+                    .Some(scr) => {
+                        let buf: [u8; 256] = [0; 256]
+                        let until = std.perf.now_ns() + render_interval_ns()
+                        let n = terminal.Host.read(mut host, until, mut buf)
+                        let cmd = if n > 0 {
+                            terminal.Screen.keys_from_host(mut scr, host)
+                            drain_scr(mut scr, buf[0..n.to_u64()])
+                        } else {
+                            .None
+                        }
+                        ph.scr = .Some(scr)
+                        ph.host = .Some(host)
+                        cmd
+                    }
+                    .None => {
+                        ph.host = .Some(host)
+                        .None
+                    }
+                }
+            }
+            .None => .None
+        }
+    })
+    match found {
+        .Some(.ToggleVerbose) => {
+            std.sync.Shared.with_mutex<ConnectState, ()>(state, |mut st: ConnectState| {
+                st.verbose = !st.verbose
+            })
+            .Some(.ToggleVerbose)
+        }
+        .Some(cmd) => .Some(cmd)
+        .None => {
+            draw_now(state, phase)
+            .None
+        }
+    }
+}
+
+/// The interactive connect host: renders status, logs, and the footer,
+/// and turns terminal keys into user commands for the core service.
+pub layer ConnectTui(move state: std.sync.Shared<std.sync.Mutex<ConnectState>>, move phase: std.sync.Shared<std.sync.Mutex<Phase>>): vmate_blood.core.connect.host.ConnectHost needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Stdio, terminal.HostSys } {
+    fn status(status: vmate_blood.core.connect.state.ConnectionStatus) {
+        let now = std.perf.now_ns()
+        std.sync.Shared.with_mutex<ConnectState, ()>(state, |mut st: ConnectState| {
+            apply_status(mut st, status, now)
+        })
+        draw_now(state, phase)
+    }
+
+    fn notify(message: str) {
+        let now = std.perf.now_ns()
+        std.sync.Shared.with_mutex<ConnectState, ()>(state, |mut st: ConnectState| {
+            apply_notify(mut st, message, now)
+        })
+        draw_now(state, phase)
+    }
+
+    fn log(line: str) {
+        std.sync.Shared.with_mutex<ConnectState, ()>(state, |mut st: ConnectState| {
+            apply_log(mut st, line)
+        })
+    }
+
+    fn copy(text: str) {
+        let message = match vmate_blood.cli.print.copy_text(text.clone()) {
+            .Ok(method) => "Copied: $text ($method)"
+            .Err(e) => "copy failed: $e".clone()
+        }
+        let now = std.perf.now_ns()
+        std.sync.Shared.with_mutex<ConnectState, ()>(state, |mut st: ConnectState| {
+            apply_notify(mut st, message, now)
+        })
+        draw_now(state, phase)
+    }
+
+    fn poll_command() -> Option<vmate_blood.core.connect.host.UserCommand> {
+        poll_once(state, phase)
+    }
+
+    fn finish() {
+        std.sync.Shared.with_mutex<ConnectState, ()>(state, |mut st: ConnectState| {
+            st.finished = true
+        })
+        std.sync.Shared.with_mutex<Phase, ()>(phase, |mut ph: Phase| {
+            match ph.host {
+                .Some(host) => {
+                    terminal.Host.close(move host)
+                }
+                .None => { }
+            }
+            ph.host = .None
+            ph.scr = .None
+            ph.rt = .None
+        })
+    }
+}

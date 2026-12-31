@@ -33,7 +33,7 @@ fn fixture() -> RecentModel {
     entries.push(stored("/configs/tokyo.ovpn", "JP", 3i64))
     entries.push(stored("/configs/nyc.ovpn", "US", 1i64))
     entries.push(stored("/configs/osaka.ovpn", "JP", 7i64))
-    new_model(entries)
+    new_model(move entries)
 }
 
 /// A key press event.
@@ -43,7 +43,7 @@ fn key(code: u32, mods: u8) -> terminal.Event {
 
 /// A left mouse press at `row`.
 fn click(row: u32) -> terminal.Event {
-    terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u32, col: 0u32, row: row, mods: 0u8 }
+    terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 0u32, row: row, mods: 0u8 }
 }
 
 /// The action as a short tag, for compact assertions.
@@ -78,7 +78,7 @@ test "recent model: initial state shows all, first selected" {
 }
 
 test "recent keys: movement clamps at both ends" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {        let mut m = fixture()
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {        let m = fixture()
         assert action_text(on_event(mut m, key(106u32, 0u8), [])) == "redraw"
         assert m.selected == 1u64
         assert action_text(on_event(mut m, key(terminal.KEY_DOWN, 0u8), [])) == "redraw"
@@ -95,17 +95,17 @@ test "recent keys: movement clamps at both ends" {
 }
 
 test "recent keys: q, escape, and ctrl+c quit" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {        let mut m = fixture()
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {        let m = fixture()
         assert action_text(on_event(mut m, key(113u32, 0u8), [])) == "quit"
-        let mut m2 = fixture()
+        let m2 = fixture()
         assert action_text(on_event(mut m2, key(terminal.KEY_ESCAPE, 0u8), [])) == "quit"
-        let mut m3 = fixture()
+        let m3 = fixture()
         assert action_text(on_event(mut m3, key(99u32, terminal.MOD_CTRL), [])) == "quit"
     }
 }
 
 test "recent keys: releases are ignored" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {        let mut m = fixture()
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {        let m = fixture()
         let ev = terminal.Event.Key { code: 106u32, mods: 0u8, kind: 2u8 }
         assert action_text(on_event(mut m, ev, [])) == "none"
         assert m.selected == 0u64
@@ -113,7 +113,7 @@ test "recent keys: releases are ignored" {
 }
 
 test "recent filter: typing narrows, enter keeps, escape clears" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {        let mut m = fixture()
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {        let m = fixture()
         assert action_text(on_event(mut m, key(47u32, 0u8), [])) == "redraw"
         assert m.filter_input
         assert action_text(on_event(mut m, key(106u32, 0u8), [])) == "redraw"
@@ -133,7 +133,7 @@ test "recent filter: typing narrows, enter keeps, escape clears" {
 }
 
 test "recent filter: backspace pops one char" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {        let mut m = fixture()
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {        let m = fixture()
         assert action_text(on_event(mut m, key(47u32, 0u8), [])) == "redraw"
         assert action_text(on_event(mut m, key(110u32, 0u8), [])) == "redraw"
         assert action_text(on_event(mut m, key(121u32, 0u8), [])) == "redraw"
@@ -144,18 +144,18 @@ test "recent filter: backspace pops one char" {
 }
 
 test "recent filter: path substring matches case-insensitively" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {        let mut m = fixture()
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {        let m = fixture()
         assert action_text(on_event(mut m, key(47u32, 0u8), [])) == "redraw"
         assert action_text(on_event(mut m, key(79u32, 0u8), [])) == "redraw"
         assert action_text(on_event(mut m, key(83u32, 0u8), [])) == "redraw"
-        assert m.visible.len() == 2u64
-        assert selected_path(clone_model(m)) == .Some("/configs/tokyo.ovpn".clone())
+        assert m.visible.len() == 1u64
+        assert selected_path(clone_model(m)) == .Some("/configs/osaka.ovpn".clone())
     }
 }
 
 test "recent copy: enter copies selected path with status" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
-        let mut m = fixture()
+        let m = fixture()
         assert action_text(on_event(mut m, key(terminal.KEY_ENTER, 0u8), [])) == "redraw"
         assert m.status == "Copied: /configs/tokyo.ovpn (OSC 52)"
         assert m.status_ok
@@ -164,7 +164,7 @@ test "recent copy: enter copies selected path with status" {
 
 test "recent copy: c copies after moving" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
-        let mut m = fixture()
+        let m = fixture()
         assert action_text(on_event(mut m, key(106u32, 0u8), [])) == "redraw"
         assert action_text(on_event(mut m, key(99u32, 0u8), [])) == "redraw"
         assert m.status == "Copied: /configs/nyc.ovpn (OSC 52)"
@@ -174,7 +174,7 @@ test "recent copy: c copies after moving" {
 
 test "recent mouse: click selects and copies the row" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
-        let mut m = fixture()
+        let m = fixture()
         assert action_text(on_event(mut m, click(3u32), [])) == "redraw"
         assert m.selected == 2u64
         assert m.status == "Copied: /configs/osaka.ovpn (OSC 52)"
@@ -182,9 +182,9 @@ test "recent mouse: click selects and copies the row" {
 }
 
 test "recent mouse: wheel moves the selection" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {        let mut m = fixture()
-        let down = terminal.Event.Mouse { kind: terminal.MOUSE_SCROLL_DOWN, button: 0u32, col: 0u32, row: 0u32, mods: 0u8 }
-        let up = terminal.Event.Mouse { kind: terminal.MOUSE_SCROLL_UP, button: 0u32, col: 0u32, row: 0u32, mods: 0u8 }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {        let m = fixture()
+        let down = terminal.Event.Mouse { kind: terminal.MOUSE_SCROLL_DOWN, button: 0u8, col: 0u32, row: 0u32, mods: 0u8 }
+        let up = terminal.Event.Mouse { kind: terminal.MOUSE_SCROLL_UP, button: 0u8, col: 0u32, row: 0u32, mods: 0u8 }
         assert action_text(on_event(mut m, down, [])) == "redraw"
         assert m.selected == 1u64
         assert action_text(on_event(mut m, up, [])) == "redraw"
@@ -193,31 +193,33 @@ test "recent mouse: wheel moves the selection" {
 }
 
 test "recent draw: frame carries title, rows, hint" {
-    let m = fixture()
-    let app: tui.TestApp<u8> = tui.TestApp.new<u8>(48u16, 10u16)
-    app.draw() { v =>
-        let c = clone_model(m)
-        draw(mut c, mut v)
+    provide { std.sys.Env.Empty, std.sys.MemFs, std.sys.Stdio.Capture } {        let m = fixture()
+        let app: tui.TestApp<u8> = tui.TestApp.new<u8>(48u16, 10u16)
+        app.draw() { v =>
+            let c = clone_model(m)
+            draw(mut c, mut v)
+        }
+        assert app.row(0u64) == " Recent Configs - 3 entries"
+        assert app.contains("tokyo.ovpn")
+        assert app.contains("nyc.ovpn")
+        assert app.contains("copy path | c: copy")
+        assert app.contains("> JP")
     }
-    assert app.row(0u64) == " Recent Configs - 3 entries"
-    assert app.contains("tokyo.ovpn")
-    assert app.contains("nyc.ovpn")
-    assert app.contains("copy path | c: copy")
-    assert app.contains("> JP")
 }
 
 test "recent draw: filtered frame drops hidden rows" {
-    let mut m = fixture()
-    assert action_text(on_event(mut m, key(47u32, 0u8), [])) == "redraw"
-    assert action_text(on_event(mut m, key(110u32, 0u8), [])) == "redraw"
-    assert action_text(on_event(mut m, key(121u32, 0u8), [])) == "redraw"
-    assert action_text(on_event(mut m, key(terminal.KEY_ENTER, 0u8), [])) == "redraw"
-    let app: tui.TestApp<u8> = tui.TestApp.new<u8>(48u16, 10u16)
-    app.draw() { v =>
-        let c = clone_model(m)
-        draw(mut c, mut v)
+    provide { std.sys.Env.Empty, std.sys.MemFs, std.sys.Stdio.Capture } {        let m = fixture()
+        assert action_text(on_event(mut m, key(47u32, 0u8), [])) == "redraw"
+        assert action_text(on_event(mut m, key(110u32, 0u8), [])) == "redraw"
+        assert action_text(on_event(mut m, key(121u32, 0u8), [])) == "redraw"
+        assert action_text(on_event(mut m, key(terminal.KEY_ENTER, 0u8), [])) == "redraw"
+        let app: tui.TestApp<u8> = tui.TestApp.new<u8>(48u16, 10u16)
+        app.draw() { v =>
+            let c = clone_model(m)
+            draw(mut c, mut v)
+        }
+        assert app.row(0u64) == " Recent Configs - filter: ny"
+        assert app.contains("nyc.ovpn")
+        assert !app.contains("tokyo.ovpn")
     }
-    assert app.row(0u64) == " Recent Configs - filter: ny"
-    assert app.contains("nyc.ovpn")
-    assert !app.contains("tokyo.ovpn")
 }

@@ -4,8 +4,8 @@
 /// The run elevates first (the config directory may need sudo), resolves
 /// tunables (explicit flag, then persisted, then built-in), builds the
 /// candidate queue (an explicit config first, stored successes as
-/// fallbacks), and drives the core connect service with plain stderr
-/// reporting. The interactive terminal host arrives with the TUI phase.
+/// fallbacks), and drives the core connect service with the interactive
+/// terminal host on a tty, plain stderr reporting otherwise.
 namespace vmate_blood.cli.commands.connect
 
 /// Plain stderr reporting, mirroring the Rust `ConsoleHost`: every status
@@ -199,8 +199,12 @@ pub fn run_session(
     options: vmate_blood.core.connect.service.ConnectOptions,
     cell: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
     verbose: u64,
+    no_interactive: bool,
 ) -> Result<(), str> needs {
+    std.os.ExitCleanup,
+    std.os.Libc,
     std.sys.Clock,
+    std.sys.Env,
     std.sys.Fs,
     std.sys.Process,
     std.sys.Signals,
@@ -208,19 +212,29 @@ pub fn run_session(
     std.tasks.Tasks,
     vmate_blood.core.system.killer.ProcessKiller,
     vmate_blood.core.system.killer.ProcessRegistry,
+    terminal.HostSys,
 } {
     vmate_blood.core.system.killer.ProcessKiller.set_killall_enabled(settings.killall_enabled)
-    provide { ConsoleHost(verbose > 0u64) } {
-        let source = std.tasks.CancelSource.new()
-        let token = std.tasks.CancelSource.token(source)
-        let watcher: Option<std.sys.SignalWatcher> = match vmate_blood.core.system.signal.open_shutdown_watcher() {
-            .Ok(opened) => .Some(opened)
-            .Err(_) => .None
-        }
-        let outcome = vmate_blood.core.connect.service.run(move queue, options, cell, settings.openvpn_bin.clone(), token, watcher)
-        std.tasks.CancelSource.close(move source)
-        outcome
+    let source = std.tasks.CancelSource.new()
+    let token = std.tasks.CancelSource.token(source)
+    let watcher: Option<std.sys.SignalWatcher> = match vmate_blood.core.system.signal.open_shutdown_watcher() {
+        .Ok(opened) => .Some(opened)
+        .Err(_) => .None
     }
+    let use_tui = !no_interactive && vmate_blood.cli.ui.term.interactive()
+    let outcome = if use_tui {
+        let filter_text = vmate_blood.core.filter.display(settings.filter)
+        let (state, phase) = vmate_blood.cli.ui.connect.open_state(filter_text, verbose > 0u64)
+        provide { vmate_blood.cli.ui.connect.ConnectTui(state, phase) } {
+            vmate_blood.core.connect.service.run(move queue, options, cell, settings.openvpn_bin.clone(), token, watcher)
+        }
+    } else {
+        provide { ConsoleHost(verbose > 0u64) } {
+            vmate_blood.core.connect.service.run(move queue, options, cell, settings.openvpn_bin.clone(), token, watcher)
+        }
+    }
+    std.tasks.CancelSource.close(move source)
+    outcome
 }
 
 /// `vmate-cli connect`: elevate, resolve, queue, and run the session.
@@ -229,6 +243,8 @@ pub fn run(
     args: vmate_blood.cli.args.ConnectArgs,
     verbose: u64,
 ) -> Result<(), str> needs {
+    std.os.ExitCleanup,
+    std.os.Libc,
     std.sys.Clock,
     std.sys.Dns,
     std.sys.Env,
@@ -239,6 +255,7 @@ pub fn run(
     std.sys.Signals,
     std.sys.Stdio,
     std.tasks.Tasks,
+    terminal.HostSys,
     http.Client,
     vmate_blood.core.system.killer.ProcessKiller,
     vmate_blood.core.system.killer.ProcessRegistry,
@@ -283,7 +300,7 @@ pub fn run(
         retry_count: resolved.retry_count
         killall_enabled: settings.killall_enabled
     }
-    let outcome = run_session(settings, move queue, options, cell, verbose)
+    let outcome = run_session(settings, move queue, options, cell, verbose, args.no_interactive)
     vmate_blood.cli.db.close_cell(move cell)
     outcome
 }

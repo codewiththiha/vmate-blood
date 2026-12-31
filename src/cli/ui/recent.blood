@@ -73,8 +73,8 @@ fn rebuild(mut m: RecentModel) {
 }
 
 /// A fresh model over `entries` with no filter applied.
-pub fn new_model(entries: Vec<vmate_blood.core.db.models.StoredConfig>) -> RecentModel {
-    let mut m = RecentModel {
+pub fn new_model(move entries: Vec<vmate_blood.core.db.models.StoredConfig>) -> RecentModel {
+    let m = RecentModel {
         entries: entries
         visible: Vec.new<u64>()
         selected: 0u64
@@ -185,7 +185,7 @@ fn pop_char(s: str) -> str {
     let bytes = std.bytes.of_str(s)
     let n = bytes.len()
     if n == 0u64 {
-        return s
+        return s.clone()
     }
     let view = bytes.view_of()
     let cut = n - 1u64
@@ -271,7 +271,7 @@ pub fn on_event(mut m: RecentModel, ev: terminal.Event, raw: [u8]) -> tui.Action
                 move_selection(mut m, 1i64)
                 return tui.Action.Redraw
             }
-            if kind == terminal.MOUSE_PRESS && button == 0u32 && row >= 1u32 {
+            if kind == terminal.MOUSE_PRESS && button == 0u8 && row >= 1u32 {
                 let idx = m.offset + (row - 1u32).to_u64()
                 if idx < m.visible.len() {
                     m.selected = idx
@@ -291,7 +291,7 @@ pub fn on_msg(mut m: RecentModel, move msg: u8) -> tui.Action {
 }
 
 /// The path text for a row: built-in display name, else the raw path.
-fn display_path(entry: vmate_blood.core.db.models.StoredConfig) -> str {
+fn display_path(entry: vmate_blood.core.db.models.StoredConfig) -> str needs { std.sys.Env } {
     match vmate_blood.core.builtin.display_name(entry.path.clone()) {
         .Some(name) => name
         .None => entry.path.clone()
@@ -308,7 +308,7 @@ fn country_text(country: str) -> str {
 }
 
 /// Paint one entry row: gutter, cyan country, path, date, count.
-fn paint_row(mut v: tui.View<u8>, entry: vmate_blood.core.db.models.StoredConfig, selected: bool) {
+fn paint_row(mut v: tui.View<u8>, entry: vmate_blood.core.db.models.StoredConfig, selected: bool) needs { std.sys.Env } {
     let cyan_bold = tui.Style { foreground: ui.tokens.PackedColor.ansi(6u8), bold: true }
     let gray = tui.Style { foreground: ui.tokens.PackedColor.ansi(8u8), bold: selected }
     let plain = tui.Style { bold: selected }
@@ -319,31 +319,35 @@ fn paint_row(mut v: tui.View<u8>, entry: vmate_blood.core.db.models.StoredConfig
     let count = vmate_blood.cli.print.i64_text(entry.success_count)
     if selected {
         v.row(background: ui.tokens.PackedColor.ansi(8u8)) { v =>
-            v.span(gutter, plain)
-            v.span(country, cyan_bold)
-            v.span("  ", plain)
-            v.span(path.clone(), plain)
-            v.span("  ", plain)
-            v.span(last, gray)
-            v.span("  ", plain)
-            v.span("x$count", plain)
+            v.rich() { v =>
+                v.span(gutter.clone(), plain)
+                v.span(country.clone(), cyan_bold)
+                v.span("  ", plain)
+                v.span(path.clone(), plain)
+                v.span("  ", plain)
+                v.span(last.clone(), gray)
+                v.span("  ", plain)
+                v.span("x$count", plain)
+            }
         }
     } else {
         v.row { v =>
-            v.span(gutter, plain)
-            v.span(country, cyan_bold)
-            v.span("  ", plain)
-            v.span(path.clone(), plain)
-            v.span("  ", plain)
-            v.span(last, gray)
-            v.span("  ", plain)
-            v.span("x$count", plain)
+            v.rich() { v =>
+                v.span(gutter.clone(), plain)
+                v.span(country.clone(), cyan_bold)
+                v.span("  ", plain)
+                v.span(path.clone(), plain)
+                v.span("  ", plain)
+                v.span(last.clone(), gray)
+                v.span("  ", plain)
+                v.span("x$count", plain)
+            }
         }
     }
 }
 
 /// Paint one frame: title, the visible window, hint, and status rows.
-pub fn draw(mut m: RecentModel, mut v: tui.View<u8>) {
+pub fn draw(mut m: RecentModel, mut v: tui.View<u8>) needs { std.sys.Env } {
     let height = v.height()
     let viewport = if height > 3u16 { (height - 3u16).to_u64() } else { 0u64 }
     adjust_offset(mut m, viewport)
@@ -371,13 +375,17 @@ pub fn draw(mut m: RecentModel, mut v: tui.View<u8>) {
                 pos = pos + 1u64
             }
         }
-        v.span(hint_text(), hint_style)
-        v.span(status, status_style)
+        v.rich() { v =>
+            v.span(hint_text(), hint_style)
+        }
+        v.rich() { v =>
+            v.span(status.clone(), status_style)
+        }
     }
 }
 
 /// Run the recent TUI over `entries` until the user quits.
-pub fn run(entries: Vec<vmate_blood.core.db.models.StoredConfig>) needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Stdio, terminal.HostSys, terminal.TermWakeCtlSys } {
+pub fn run(move entries: Vec<vmate_blood.core.db.models.StoredConfig>) needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Stdio, terminal.HostSys, terminal.TermWakeCtlSys } {
     let cfg = tui.RunConfig {}
     let no_color = match std.sys.Env.var_non_empty("NO_COLOR") {
         .Some(_) => true
@@ -390,11 +398,12 @@ pub fn run(entries: Vec<vmate_blood.core.db.models.StoredConfig>) needs { std.os
         std.sys.Env.var_non_empty("TERM_PROGRAM"),
         no_color,
     )
-    let mut rt = tui.Runtime.new<u8>(80u16, 24u16, .Dark, caps, cfg)
+    let rt = tui.Runtime.new<u8>(80u16, 24u16, .Dark, caps, cfg)
     let wch = terminal.WakeChannel.open()
     let rx_ch = std.sync.Channel.new<u8>(8u64)
-    let mut model = new_model(entries)
+    let model = new_model(move entries)
     tui.run(mut rt, mut model, cfg, wch, rx_ch, draw, on_msg, on_event)
     terminal.WakeChannel.close(move wch)
-    rx_ch.close()
+    std.sync.Channel.close(rx_ch)
+    std.sync.Channel.release(move rx_ch)
 }

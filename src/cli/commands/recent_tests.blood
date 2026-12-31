@@ -85,7 +85,7 @@ test "recent: table shows country, path, time and successes" {
 }
 
 test "recent: run lists only the filtered country" {
-    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Env.Fixed(test_env()), std.sys.Random.Fixed, std.sys.Stdio.Capture } {
+    provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, terminal.TermWakeCtlSys, std.sys.MemFs, std.sys.SystemProcess, std.sys.Env.Fixed(test_env()), std.sys.Random.Fixed, std.sys.Stdio.Capture } {
         let repo = vmate_blood.core.db.repo.open("/tmp/recent.db".clone())?
         errdefer vmate_blood.core.db.repo.close(move repo)
         let _ = vmate_blood.core.db.repo.record_success(mut repo, "/tmp/jp_one.ovpn".clone(), "h1".clone(), .None, "JP".clone(), "filename".clone())?
@@ -103,7 +103,7 @@ test "recent: run lists only the filtered country" {
 }
 
 test "recent: run reports an empty filtered history" {
-    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Env.Fixed(test_env()), std.sys.Random.Fixed, std.sys.Stdio.Capture } {
+    provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, terminal.TermWakeCtlSys, std.sys.MemFs, std.sys.SystemProcess, std.sys.Env.Fixed(test_env()), std.sys.Random.Fixed, std.sys.Stdio.Capture } {
         let outcome = run(test_settings("/tmp/recent-empty.db".clone(), filter_of("KR")), listing_args(50u64))
         match outcome {
             .Ok(()) => {}

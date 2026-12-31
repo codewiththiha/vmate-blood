@@ -60,7 +60,7 @@ pub fn table_text(entries: Vec<vmate_blood.core.db.models.StoredConfig>) -> str 
 }
 
 /// Run the recent command: copy-first, the plain table, then the export.
-pub fn run(settings: vmate_blood.cli.settings.Settings, args: vmate_blood.cli.args.RecentArgs) -> Result<(), str> needs { std.os.ExitCleanup, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, terminal.HostSys, terminal.TermWakeCtlSys } {
+pub fn run(settings: vmate_blood.cli.settings.Settings, args: vmate_blood.cli.args.RecentArgs) -> Result<(), str> needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, terminal.HostSys, terminal.TermWakeCtlSys } {
     let repo = match vmate_blood.cli.db.open_db(settings.db_path.clone()) {
         .Ok(found) => found
         .Err(message) => { return .Err(message) }
