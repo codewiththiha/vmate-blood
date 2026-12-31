@@ -61,10 +61,10 @@ pub fn run_nm(args: Vec<str>) -> Result<str, str> needs { std.sys.Process } {
     cmd.timeout_ns = 20000000000u64
     let done = std.sys.Process.run(cmd) catch {
         std.sys.Nonzero { output } => { return .Err(nonzero_text(output)) }
-        _ => { return .Err("install NetworkManager and its OpenVPN plugin to use managed") }
+        _ => { return .Err("install NetworkManager and its OpenVPN plugin to use managed".clone()) }
     }
     if done.timed_out {
-        return .Err("nmcli exceeded its deadline")
+        return .Err("nmcli exceeded its deadline".clone())
     }
     .Ok(done.stdout.clone())
 }
@@ -173,9 +173,13 @@ fn connected_session(uuid: str, watcher: Option<std.sys.SignalWatcher>) -> Resul
         ticks = ticks + 1u64
         if ticks >= 20u64 {
             ticks = 0u64
-            match is_active(uuid) {
-                .Err(message) => { return .Err(message) }
-                .Ok(false) => { return .Err("NetworkManager VPN disconnected") }
+            let listed = is_active(uuid)
+            match listed {
+                .Err(message) => { return .Err(message.clone()) }
+                .Ok(false) => {
+                    let text = "NetworkManager VPN disconnected".clone()
+                    return .Err(text)
+                }
                 .Ok(true) => {}
             }
         }
@@ -190,20 +194,20 @@ fn session(uuid: str, watcher: Option<std.sys.SignalWatcher>) -> Result<(), str>
         vmate_blood.core.connect.host.ConnectHost.status(session_status(uuid, false))
         let activated = run_nm(up_args(uuid))
         match activated {
-            .Err(message) => { return .Err(message) }
+            .Err(message) => { return .Err(message.clone()) }
             .Ok(_) => {}
         }
         vmate_blood.core.connect.host.ConnectHost.status(session_status(uuid, true))
         let again = connected_session(uuid, watcher)
         match again {
-            .Err(message) => { return .Err(message) }
+            .Err(message) => { return .Err(message.clone()) }
             .Ok(false) => { return .Ok(()) }
             .Ok(true) => {}
         }
         vmate_blood.core.connect.host.ConnectHost.notify("Disconnecting managed VPN...".clone())
         let downed = run_nm(down_args(uuid))
         match downed {
-            .Err(message) => { return .Err(message) }
+            .Err(message) => { return .Err(message.clone()) }
             .Ok(_) => {}
         }
     }
@@ -228,7 +232,7 @@ pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { st
     kind_args.push(args.uuid.clone())
     let kind = run_nm(kind_args)
     let kind_text = match kind {
-        .Err(message) => { return .Err(message) }
+        .Err(message) => { return .Err(message.clone()) }
         .Ok(found) => found
     }
     if std.text.trim(kind_text.clone()) != "vpn" {
@@ -236,7 +240,7 @@ pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { st
     }
     let already = is_active(args.uuid.clone())
     match already {
-        .Err(message) => { return .Err(message) }
+        .Err(message) => { return .Err(message.clone()) }
         .Ok(true) => { return .Err("profile is already active; refusing to take ownership of another session") }
         .Ok(false) => {}
     }
@@ -265,7 +269,7 @@ pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { st
         }
         vmate_blood.core.connect.host.ConnectHost.finish()
         match result {
-            .Err(message) => { return .Err(message) }
+            .Err(message) => { return .Err(message.clone()) }
             .Ok(()) => {}
         }
         if !closed {
