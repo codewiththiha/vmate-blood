@@ -1,0 +1,91 @@
+/// Tests for `core/system/killer.blood`, mirroring the Rust unit tests in
+/// `vmate-core/src/system/killer.rs`.
+///
+/// The registry must ignore a zero pid, forget reaped pids, and empty itself
+/// after a sweep; the group kills must be a no-op for a zero pid; and the
+/// opt-in `killall` sweep must stay off unless it is asked for.
+namespace vmate_blood.core.system.killer
+
+test "killer: zero pid group kill is a noop" {
+    provide { ProcessKiller.Real, std.sys.SystemProcess, std.sys.ProcSys } {
+        let term = ProcessKiller.kill_process_group(0u32)
+        assert term.is_ok()
+        let force = ProcessKiller.force_kill_process_group(0u32)
+        assert force.is_ok()
+    }
+}
+
+test "killer: registry registers and clears" {
+    provide { ProcessRegistry.Live, ProcessKiller.Noop, std.sys.Clock.Live, std.sys.SystemProcess } {
+        ProcessRegistry.register(0u32)
+        ProcessRegistry.register(1234u32)
+        ProcessRegistry.register(5678u32)
+        let pids = ProcessRegistry.registered()
+        assert !pids.contains(0u32)
+        assert pids.contains(1234u32)
+        assert pids.contains(5678u32)
+        ProcessRegistry.clear()
+        assert ProcessRegistry.registered().is_empty()
+    }
+}
+
+test "killer: unregister forgets one pid" {
+    provide { ProcessRegistry.Live, ProcessKiller.Noop, std.sys.Clock.Live, std.sys.SystemProcess } {
+        ProcessRegistry.register(1234u32)
+        ProcessRegistry.register(5678u32)
+        ProcessRegistry.unregister(1234u32)
+        let pids = ProcessRegistry.registered()
+        assert !pids.contains(1234u32)
+        assert pids.contains(5678u32)
+    }
+}
+
+test "killer: sweep ignores dead pids and clears" {
+    provide { ProcessRegistry.Live, ProcessKiller.Noop, std.sys.Clock.Live, std.sys.SystemProcess } {
+        ProcessRegistry.register(999999999u32)
+        ProcessRegistry.kill_all_graceful()
+        assert ProcessRegistry.registered().is_empty()
+    }
+}
+
+test "killer: immediate sweep clears" {
+    provide { ProcessRegistry.Live, ProcessKiller.Noop, std.sys.Clock.Live, std.sys.SystemProcess } {
+        ProcessRegistry.register(999999999u32)
+        ProcessRegistry.kill_all_immediate()
+        assert ProcessRegistry.registered().is_empty()
+    }
+}
+
+test "killer: disarm leaves nothing to kill" {
+    provide { ProcessRegistry.Live, ProcessKiller.Noop, std.sys.Clock.Live, std.sys.SystemProcess } {
+        ProcessRegistry.register(1234u32)
+        disarm()
+        assert ProcessRegistry.registered().is_empty()
+        cleanup_all()
+        assert ProcessRegistry.registered().is_empty()
+    }
+}
+
+test "killer: killall sweep is opt in" {
+    provide { ProcessKiller.Noop } {
+        assert !ProcessKiller.killall_enabled()
+        ProcessKiller.set_killall_enabled(true)
+        assert ProcessKiller.killall_enabled()
+        ProcessKiller.set_killall_enabled(false)
+        assert !ProcessKiller.killall_enabled()
+    }
+}
+
+test "killer: real killer treats a zero pid as a noop" {
+    provide { ProcessKiller.Real, std.sys.SystemProcess, std.sys.ProcSys } {
+        let term = ProcessKiller.kill_process_group(0u32)
+        assert term.is_ok()
+        let force = ProcessKiller.force_kill_process_group(0u32)
+        assert force.is_ok()
+    }
+}
+
+test "killer: switch grace is shorter than the teardown grace" {
+    assert SWITCH_GRACE_NS < KILL_GRACE_NS
+    assert CLEANUP_GRACE_NS < KILL_GRACE_NS
+}

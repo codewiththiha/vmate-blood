@@ -70,11 +70,13 @@ pub fn builtin_dir() -> str needs { std.sys.Env } fails { PathError } {
 }
 
 /// The default SQLite database path, creating the config directory if needed.
-pub fn default_db_path() -> str needs { std.sys.Env, std.sys.Fs } fails { PathError, std.sys.IoError } {
+pub fn default_db_path() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { PathError, std.sys.IoError } {
     let dir = config_dir()?
     if !(std.sys.Fs.exists(dir)?) {
         std.sys.Fs.make_dir_all(dir)?
     }
+    // A directory created by an elevated run belongs to root: hand it back.
+    vmate_blood.core.system.root.repair_ownership(dir.clone())
     std.path.join(dir, "vmate.db")
 }
 

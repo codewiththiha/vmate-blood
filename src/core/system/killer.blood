@@ -1,0 +1,374 @@
+/// Process killing, mirroring `vmate-core/src/system/killer.rs`.
+///
+/// vmate tracks every OpenVPN process it spawns in a per-session PID
+/// registry and, by default, cleans up exactly those processes on connection
+/// switching and shutdown: SIGTERM the process group, wait a grace period,
+/// then SIGKILL anything still alive. The exact `killall -9 openvpn` form
+/// preserved from the original Go tool is opt-in via `--killall` and only
+/// runs in addition to the per-process cleanup.
+///
+/// Rust splits this into a free-function module and a `ProcessKiller` trait;
+/// Blood has no traits for this, so the trait becomes the `ProcessKiller`
+/// service, its production implementation becomes the `ProcessKiller.Real`
+/// layer, and the test fake becomes the `ProcessKiller.Noop` layer.
+namespace vmate_blood.core.system.killer
+
+/// Grace period between SIGTERM and SIGKILL when killing a process tree.
+pub const KILL_GRACE_NS: u64 = 3000000000u64
+
+/// Grace period used when the *user* asked to move on — `n` (next config) or
+/// Ctrl+C. Waiting out the full teardown grace there feels like the UI hung,
+/// so a switch escalates to SIGKILL far sooner; OpenVPN has nothing worth
+/// flushing on a config the user just abandoned.
+pub const SWITCH_GRACE_NS: u64 = 400000000u64
+
+/// Upper bound on the wait between SIGTERM and SIGKILL during shutdown cleanup.
+pub const CLEANUP_GRACE_NS: u64 = 750000000u64
+
+/// How often shutdown cleanup re-checks whether the processes are gone.
+pub const REAP_POLL_NS: u64 = 25000000u64
+
+/// The state behind the process-killer layers.
+struct KillerState {
+    /// Whether the global `killall -9 openvpn` sweep is enabled.
+    killall_enabled: bool,
+}
+
+/// PIDs of every OpenVPN process spawned in one session.
+///
+/// Owned per run — and per test — so concurrent sessions never interfere:
+/// each cleanup sweeps only the registry it was given, never another
+/// session's (or test's) live processes.
+pub service ProcessRegistry default ProcessRegistry.Live {
+    /// Record a spawned process pid so the cleanup guard can kill it on the
+    /// way out. A pid of 0 (unknown) is ignored.
+    fn register(pid: u32);
+    /// Forget a reaped process before its PID can be reused.
+    fn unregister(pid: u32);
+    /// Snapshot of the currently registered pids.
+    fn registered() -> Vec<u32>;
+    /// Forget every registered pid without killing anything.
+    fn clear();
+    /// Kill every registered process group: SIGTERM all of them, wait for
+    /// them to disappear (or the cleanup grace), then SIGKILL anything still
+    /// alive.
+    fn kill_all_graceful();
+    /// SIGTERM then immediately SIGKILL every registered process group.
+    fn kill_all_immediate();
+}
+
+/// The registry backed by live process state.
+pub layer ProcessRegistry.Live: ProcessRegistry
+    needs {
+        vmate_blood.core.system.killer.ProcessKiller,
+        std.sys.Clock,
+        std.sys.Process,
+    } {
+    let state: std.sync.Shared<std.sync.Mutex<Vec<u32>>> =
+        std.sync.Shared.new_mutex<Vec<u32>>(Vec.new<u32>())
+
+    fn register(pid: u32) {
+        if pid == 0u32 {
+            return
+        }
+        std.sync.Shared.with_mutex<Vec<u32>, ()>(state, |mut pids: Vec<u32>| {
+            pids.push(pid)
+        })
+    }
+
+    fn unregister(pid: u32) {
+        std.sync.Shared.with_mutex<Vec<u32>, ()>(state, |mut pids: Vec<u32>| {
+            let kept = Vec.new<u32>()
+            for registered in pids.view_of() {
+                if registered != pid {
+                    kept.push(registered)
+                }
+            }
+            pids.clear()
+            for registered in kept.view_of() {
+                pids.push(registered)
+            }
+        })
+    }
+
+    fn registered() -> Vec<u32> {
+        std.sync.Shared.with_mutex<Vec<u32>, Vec<u32>>(state, |mut pids: Vec<u32>| { pids.view_of().to_vec() })
+    }
+
+    fn clear() {
+        std.sync.Shared.with_mutex<Vec<u32>, ()>(state, |mut pids: Vec<u32>| {
+            pids.clear()
+        })
+    }
+
+    fn kill_all_graceful() {
+        let pids = std.sync.Shared.with_mutex<Vec<u32>, Vec<u32>>(state, |mut pids: Vec<u32>| { pids.view_of().to_vec() })
+        for pid in pids.view_of() {
+            let _ = ProcessKiller.kill_process_group(pid)
+        }
+        wait_until_all_gone(pids, CLEANUP_GRACE_NS)
+        for pid in pids.view_of() {
+            let _ = ProcessKiller.force_kill_process_group(pid)
+        }
+        std.sync.Shared.with_mutex<Vec<u32>, ()>(state, |mut pids: Vec<u32>| {
+            pids.clear()
+        })
+    }
+
+    fn kill_all_immediate() {
+        let pids = std.sync.Shared.with_mutex<Vec<u32>, Vec<u32>>(state, |mut pids: Vec<u32>| { pids.view_of().to_vec() })
+        for pid in pids.view_of() {
+            let _ = ProcessKiller.kill_process_group(pid)
+            let _ = ProcessKiller.force_kill_process_group(pid)
+        }
+        std.sync.Shared.with_mutex<Vec<u32>, ()>(state, |mut pids: Vec<u32>| {
+            pids.clear()
+        })
+    }
+}
+
+/// Abstraction over the ways vmate kills processes.
+pub service ProcessKiller default ProcessKiller.Real {
+    /// SIGTERM the process group. Implementations send the real signal
+    /// unless they are test fakes.
+    fn kill_process_group(pid: u32) -> Result<(), str>;
+    /// SIGKILL the process group (escalation after the SIGTERM grace period).
+    fn force_kill_process_group(pid: u32) -> Result<(), str>;
+    /// Run `killall -9 openvpn`, when the opt-in sweep is enabled.
+    fn killall_openvpn() -> Result<(), str>;
+    /// Whether the global `killall -9 openvpn` sweep is enabled.
+    fn killall_enabled() -> bool;
+    /// Turn the global `killall -9 openvpn` sweep on or off.
+    fn set_killall_enabled(enabled: bool);
+}
+
+/// The killer that talks to the host.
+///
+/// Global `killall -9 openvpn` is opt-in via `--killall`; per-process group
+/// kills always happen.
+pub layer ProcessKiller.Real: ProcessKiller
+    needs { std.sys.ProcSys, std.sys.Process } {
+    let state: std.sync.Shared<std.sync.Mutex<KillerState>> =
+        std.sync.Shared.new_mutex<KillerState>(KillerState { killall_enabled: false })
+
+    fn kill_process_group(pid: u32) -> Result<(), str> {
+        signal_group(pid, std.os.SIGTERM, "signal")
+    }
+
+    fn force_kill_process_group(pid: u32) -> Result<(), str> {
+        signal_group(pid, std.sys.SIGKILL, "kill")
+    }
+
+    fn killall_openvpn() -> Result<(), str> {
+        let enabled = std.sync.Shared.with_mutex<KillerState, bool>(state, |mut state: KillerState| {
+            state.killall_enabled
+        })
+        if !enabled {
+            return .Ok(())
+        }
+        run_killall_openvpn()
+    }
+
+    fn killall_enabled() -> bool {
+        std.sync.Shared.with_mutex<KillerState, bool>(state, |mut state: KillerState| {
+            state.killall_enabled
+        })
+    }
+
+    fn set_killall_enabled(enabled: bool) {
+        std.sync.Shared.with_mutex<KillerState, ()>(state, |mut state: KillerState| {
+            state.killall_enabled = enabled
+        })
+    }
+}
+
+/// A killer that does nothing, for tests.
+pub layer ProcessKiller.Noop: ProcessKiller {
+    let state: std.sync.Shared<std.sync.Mutex<KillerState>> =
+        std.sync.Shared.new_mutex<KillerState>(KillerState { killall_enabled: false })
+
+    fn kill_process_group(pid: u32) -> Result<(), str> {
+        .Ok(())
+    }
+
+    fn force_kill_process_group(pid: u32) -> Result<(), str> {
+        .Ok(())
+    }
+
+    fn killall_openvpn() -> Result<(), str> {
+        .Ok(())
+    }
+
+    fn killall_enabled() -> bool {
+        std.sync.Shared.with_mutex<KillerState, bool>(state, |mut state: KillerState| {
+            state.killall_enabled
+        })
+    }
+
+    fn set_killall_enabled(enabled: bool) {
+        std.sync.Shared.with_mutex<KillerState, ()>(state, |mut state: KillerState| {
+            state.killall_enabled = enabled
+        })
+    }
+}
+
+/// The process-group id for a leader pid: POSIX `kill` takes `-pgid` to reach
+/// every process in the group.
+fn group_id(pid: u32) -> Option<i32> {
+    if pid == 0u32 {
+        return .None
+    }
+    if pid.to_u64() > std.sys.PID_MAX {
+        return .None
+    }
+    let id = std.u32.to_i32(pid)
+    if id <= 0 {
+        return .None
+    }
+    .Some(0 - id)
+}
+
+/// Send `sig` to the process group whose leader has the given pid.
+fn signal_group(pid: u32, sig: i32, verb: str) -> Result<(), str> needs { std.sys.ProcSys } {
+    if pid == 0u32 {
+        return .Ok(())
+    }
+    match group_id(pid) {
+        .Some(pgid) => {
+            provide { std.sys.ProcSys } {
+                let outcome = try std.sys.ProcSys.send_signal(pgid, sig)
+                match outcome {
+                    .Ok(_) => .Ok(())
+                    .Err(e) => .Err("failed to $verb process group $pid: $e")
+                }
+            }
+        }
+        .None => .Err("invalid process group leader pid $pid".clone())
+    }
+}
+
+/// Whether a process with this pid still exists.
+///
+/// Signal 0 is a permission/existence probe: `ESRCH` means the pid is gone.
+pub fn process_exists(pid: u32) -> bool needs { std.sys.Process } {
+    if pid == 0u32 {
+        return false
+    }
+    let outcome = try std.sys.Process.kill(pid.to_u64(), 0)
+    match outcome {
+        .Ok(_) => true
+        .Err(_) => false
+    }
+}
+
+/// Block until the pid is gone or `grace_ns` elapses — whichever comes first.
+///
+/// Returns `true` when the process has actually exited. The wait polls
+/// instead of sleeping a fixed span, so a cleanup whose processes exited on
+/// SIGTERM returns in milliseconds rather than pausing every single run.
+pub fn wait_until_gone(pid: u32, grace_ns: u64) -> bool needs { std.sys.Clock, std.sys.Process } {
+    let deadline = std.sys.Clock.now() + grace_ns
+    loop {
+        if !process_exists(pid) {
+            return true
+        }
+        if std.sys.Clock.now() >= deadline {
+            return false
+        }
+        std.sys.Clock.sleep(std.time.nanos(REAP_POLL_NS))
+    }
+}
+
+/// Block until every pid is gone or `grace_ns` elapses.
+pub fn wait_until_all_gone(pids: Vec<u32>, grace_ns: u64) -> bool needs { std.sys.Clock, std.sys.Process } {
+    let deadline = std.sys.Clock.now() + grace_ns
+    loop {
+        if !any_exists(pids) {
+            return true
+        }
+        if std.sys.Clock.now() >= deadline {
+            return false
+        }
+        std.sys.Clock.sleep(std.time.nanos(REAP_POLL_NS))
+    }
+}
+
+/// Whether any of the pids is still alive.
+fn any_exists(pids: Vec<u32>) -> bool needs { std.sys.Process } {
+    for pid in pids.view_of() {
+        if process_exists(pid) {
+            return true
+        }
+    }
+    false
+}
+
+/// Kill a process tree with an explicit grace period: SIGTERM the group, wait
+/// up to `grace_ns` for the child to exit, then SIGKILL the group.
+///
+/// The full teardown grace is right for a normal teardown; the switch grace
+/// keeps a user-initiated switch or quit from feeling like a hang.
+pub fn kill_process_tree_with_grace(pid: u32, grace_ns: u64)
+    needs {
+        vmate_blood.core.system.killer.ProcessKiller,
+        std.sys.Clock,
+        std.sys.Process,
+    } {
+    if pid == 0u32 {
+        return
+    }
+    let _ = ProcessKiller.kill_process_group(pid)
+    if !wait_until_gone(pid, grace_ns) {
+        let _ = ProcessKiller.force_kill_process_group(pid)
+        let _ = wait_until_gone(pid, KILL_GRACE_NS)
+    }
+}
+
+/// Kill a process tree gracefully: SIGTERM the group, wait up to the default
+/// grace for the child to exit, then SIGKILL the group if it is still alive.
+pub fn kill_process_tree_graceful(pid: u32)
+    needs {
+        vmate_blood.core.system.killer.ProcessKiller,
+        std.sys.Clock,
+        std.sys.Process,
+    } {
+    kill_process_tree_with_grace(pid, KILL_GRACE_NS)
+}
+
+/// Run `killall -9 openvpn`.
+///
+/// A non-zero exit status (e.g. "no processes matched") is normal, and the
+/// command's own output never reaches the user's terminal.
+pub fn run_killall_openvpn() -> Result<(), str> needs { std.sys.Process } {
+    let cmd = std.sys.command("killall")
+    cmd.args.push("-9".clone())
+    cmd.args.push("openvpn".clone())
+    cmd.stdout = std.sys.Stream.Null
+    cmd.stderr = std.sys.Stream.Null
+    let outcome = try std.sys.Process.run_status(cmd)
+    match outcome {
+        .Ok(_) => .Ok(())
+        .Err(e) => .Err("killall -9 openvpn failed to start: $e")
+    }
+}
+
+/// Clean up every registered process group and, when the opt-in sweep is
+/// enabled, every `openvpn` process on the host.
+///
+/// This is the safety net that guarantees no stale OpenVPN processes survive
+/// vmate, even on error paths: the session's registry is killed first, and
+/// the opt-in global `killall -9 openvpn` sweep runs afterwards.
+pub fn cleanup_all()
+    needs {
+        vmate_blood.core.system.killer.ProcessRegistry,
+        vmate_blood.core.system.killer.ProcessKiller,
+    } {
+    ProcessRegistry.kill_all_graceful()
+    let _ = ProcessKiller.killall_openvpn()
+}
+
+/// Prevent the cleanup from killing anything. The process registry is cleared
+/// so the guard leaves no stale pids behind.
+pub fn disarm() needs { vmate_blood.core.system.killer.ProcessRegistry } {
+    ProcessRegistry.clear()
+}

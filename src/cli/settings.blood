@@ -34,7 +34,7 @@ pub fn error_text(e: SettingsError) -> str {
 }
 
 /// Build the effective settings from a parsed root command.
-pub fn from_cli(cli: vmate_blood.cli.args.Cli) -> Settings needs { std.sys.Env, std.sys.Fs } fails { SettingsError } {
+pub fn from_cli(cli: vmate_blood.cli.args.Cli) -> Settings needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { SettingsError } {
     let filter = vmate_blood.core.filter.from_args(cli.filter) catch { e => {
         fail .BadFilter { detail: vmate_blood.core.country.error_text(e) }
     } }

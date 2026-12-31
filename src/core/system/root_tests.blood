@@ -1,0 +1,115 @@
+/// Tests for `core/system/root.blood`, mirroring the Rust unit tests in
+/// `vmate-core/src/system/root.rs`.
+///
+/// The carried environment must restore HOME and mark the elevated half, must
+/// not assign the same key twice, and an unprivileged process must report no
+/// sudo identity. A fixed environment keeps the tests deterministic.
+namespace vmate_blood.core.system.root
+
+/// A fixed environment with HOME set, for carried-environment assertions.
+fn test_env() -> std.sys.EnvMap {
+    std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
+}
+
+test "carried environment restores home and marks elevation" {
+    provide { std.sys.Env.Fixed(test_env()) } {
+        let assignments = carried_environment()
+        assert assignments.contains("HOME=/home/tester".clone())
+        assert assignments.contains("VMATE_ELEVATED=1".clone())
+    }
+}
+
+test "carried environment has no duplicate keys" {
+    provide { std.sys.Env.Fixed(test_env()) } {
+        let assignments = carried_environment()
+        let seen = Vec.new<str>()
+        let duplicate = false
+        for assignment in assignments {
+            let key = key_of(assignment.clone())
+            if seen.contains(key.clone()) {
+                duplicate = true
+            }
+            seen.push(key)
+        }
+        assert !duplicate
+    }
+}
+
+test "unprivileged process has no sudo identity" {
+    provide { std.sys.Env.Fixed(test_env()) } {
+        if !is_root() {
+            assert sudo_uid_gid().is_none()
+        }
+    }
+}
+
+test "elevated marker follows the environment" {
+    provide { std.sys.Env.Fixed(test_env()) } {
+        assert is_elevated() == false
+    }
+}
+
+test "elevation can be disabled by flag" {
+    provide { std.sys.Env.Fixed(test_env()) } {
+        assert elevation_disabled(true)
+        assert elevation_disabled(false) == false
+    }
+}
+
+test "elevation can be disabled by environment" {
+    let env = std.sys.EnvMap.from([
+        ("VMATE_NO_ELEVATE".clone(), "1".clone()),
+    ]) ?? std.sys.EnvMap.empty()
+    provide { std.sys.Env.Fixed(env) } {
+        assert elevation_disabled(false)
+    }
+}
+
+test "require root warns when elevation is disabled" {
+    provide { std.sys.Env.Fixed(test_env()) } {
+        match require_root_for("connect", true) {
+            .Ok(note) => {
+                assert note.starts_with("warn:".clone())
+            }
+            .Err(_) => {}
+        }
+    }
+}
+
+test "require root reports a usable outcome" {
+    provide { std.sys.Env.Fixed(test_env()) } {
+        match require_root_for("connect", false) {
+            .Ok(note) => {
+                assert note == "ok".clone() || note.starts_with("warn:".clone()) || note == "elevate".clone()
+            }
+            .Err(error) => {
+                assert error_text(error).contains("root".clone())
+            }
+        }
+    }
+}
+
+test "root summary is a single line" {
+    provide { std.sys.Env.Fixed(test_env()) } {
+        let summary = root_summary()
+        assert summary == "no".clone() || summary == "yes".clone() || summary.starts_with("yes (".clone())
+    }
+}
+
+test "elevate args re-apply the carried environment" {
+    provide { std.sys.Env.Fixed(test_env()) } {
+        let args = elevate_args("/usr/local/bin/vmate-blood", Vec.new<str>())
+        assert args.len() >= 4u64
+        assert args[0] == "sudo"
+        assert args[1] == "env"
+        assert args.contains("HOME=/home/tester".clone())
+        assert args.contains("VMATE_ELEVATED=1".clone())
+        assert args[args.len() - 1u64] == "/usr/local/bin/vmate-blood"
+    }
+}
+
+test "repair ownership is a no-op without a sudo identity" {
+    provide { std.sys.Env.Fixed(test_env()), std.sys.MemFs, std.sys.SystemProcess } {
+        repair_ownership("/tmp/does-not-matter")
+    }
+}

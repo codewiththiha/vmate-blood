@@ -55,14 +55,28 @@ const SCHEMA: [str; 10] = [
 ]
 
 /// Open (or create) the database at `path`, set pragmas and run the schema.
-pub fn open(path: str) -> Repo needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error } {
+pub fn open(path: str) -> Repo needs { std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Process } fails { bsqlite.Error } {
     let db = bsqlite.Database.open_rw(path)?
     let repo = Repo { db }
     errdefer close(move repo)
     bsqlite.Database.seed_random(mut repo.db)?
     migrate(mut repo)?
     let _ = repo.db.exec("PRAGMA journal_mode = WAL")?
+    repair_db_ownership(path)
     repo
+}
+
+/// Hand the database — and its WAL sidecars — back to the user who invoked
+/// sudo. Best effort: a failed repair must never fail a scan or a connect.
+fn repair_db_ownership(path: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    vmate_blood.core.system.root.repair_ownership(path.clone())
+    let parent = std.path.parent(path) catch { _ => { return } }
+    vmate_blood.core.system.root.repair_ownership(parent.clone())
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = path.clone()
+        sidecar.push(suffix)
+        vmate_blood.core.system.root.repair_ownership(sidecar)
+    }
 }
 
 /// A private in-memory database with the schema applied (tests).

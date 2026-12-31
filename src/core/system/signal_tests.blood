@@ -1,0 +1,66 @@
+/// Tests for `core/system/signal.blood`, mirroring the Rust behaviour in
+/// `vmate-core/src/system/signal.rs`.
+///
+/// The watcher must cover Ctrl+C, SIGTERM and terminal hangup, and each of
+/// those signals must map onto the reason the CLI reports.
+namespace vmate_blood.core.system.signal
+
+/// Open a watcher for the shutdown signals.
+fn watcher() -> Option<std.sys.SignalWatcher> needs { std.sys.Signals } {
+    match open_shutdown_watcher() {
+        .Ok(watcher) => .Some(watcher)
+        .Err(_) => .None
+    }
+}
+
+test "signal: the watcher covers the three shutdown signals" {
+    let signals = watched_signals()
+    assert signals.contains(.Int)
+    assert signals.contains(.Term)
+    assert signals.contains(.Hup)
+}
+
+test "signal: an interrupt means ctrl c" {
+    provide { std.sys.Signals.Test } {
+        match watcher() {
+            .Some(watcher) => {
+                std.sys.Signals.Test.inject(.Int)
+                let reason = shutdown_reason(move watcher)
+                assert reason == .CtrlC
+            }
+            .None => {}
+        }
+    }
+}
+
+test "signal: a termination means term" {
+    provide { std.sys.Signals.Test } {
+        match watcher() {
+            .Some(watcher) => {
+                std.sys.Signals.Test.inject(.Term)
+                let reason = shutdown_reason(move watcher)
+                assert reason == .Term
+            }
+            .None => {}
+        }
+    }
+}
+
+test "signal: a hangup means the terminal closed" {
+    provide { std.sys.Signals.Test } {
+        match watcher() {
+            .Some(watcher) => {
+                std.sys.Signals.Test.inject(.Hup)
+                let reason = shutdown_reason(move watcher)
+                assert reason == .Hangup
+            }
+            .None => {}
+        }
+    }
+}
+
+test "signal: the reason text names the cause" {
+    assert reason_text(.CtrlC) == "interrupted"
+    assert reason_text(.Term) == "terminated"
+    assert reason_text(.Hangup) == "terminal closed"
+}

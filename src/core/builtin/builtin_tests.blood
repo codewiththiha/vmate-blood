@@ -50,7 +50,7 @@ test "builtin: build config substitutes header and appends key" {
 }
 
 test "builtin: materialize writes generated file once" {
-    provide { std.sys.MemFs, std.sys.Env.Empty } {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.SystemProcess } {
         let cfg = BuiltinConfig {
             provider: Provider.VpnGate
             remote: "remote example.net 1194".clone()

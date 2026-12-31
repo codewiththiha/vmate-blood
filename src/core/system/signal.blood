@@ -1,0 +1,102 @@
+/// Graceful shutdown signals, mirroring `vmate-core/src/system/signal.rs`.
+///
+/// Blood's `std.sys.Signals` already owns the watching half: `open` names the
+/// signals a program wants, `wait` blocks until one arrives, and `close`
+/// restores what the process changed. This module is the vmate-shaped view of
+/// that service: the three signals a CLI cares about, the reason they map to,
+/// and the cancellation wiring that stops an operation without skipping its
+/// teardown.
+namespace vmate_blood.core.system.signal
+
+/// Why the application is shutting down.
+@derive(Eq, Show)
+pub enum ShutdownReason {
+    /// Ctrl+C — SIGINT.
+    CtrlC
+    /// SIGTERM from a supervisor or an explicit `kill`.
+    Term
+    /// The terminal hung up — SIGHUP.
+    Hangup
+}
+
+/// A one-line description of a shutdown reason, for the CLI.
+pub fn reason_text(reason: ShutdownReason) -> str {
+    match reason {
+        .CtrlC => "interrupted".clone()
+        .Term => "terminated".clone()
+        .Hangup => "terminal closed".clone()
+    }
+}
+
+/// The signals a shutdown waits for: Ctrl+C, SIGTERM and terminal hangup.
+pub fn watched_signals() -> Vec<std.sys.Signal> {
+    let signals = Vec.new<std.sys.Signal>()
+    signals.push(.Int)
+    signals.push(.Term)
+    signals.push(.Hup)
+    signals
+}
+
+/// Map a watched signal onto the reason it means.
+pub fn reason_of(signal: std.sys.Signal) -> ShutdownReason {
+    match signal {
+        .Int => .CtrlC
+        .Term => .Term
+        .Hup => .Hangup
+        _ => .CtrlC
+    }
+}
+
+/// The reason an optional watched signal means; a watch that ended without
+/// a signal reads as Ctrl+C, the reason the Rust fallback used.
+fn reason_of_opt(signal: Option<std.sys.Signal>) -> ShutdownReason {
+    match signal {
+        .Some(watched) => reason_of(watched)
+        .None => .CtrlC
+    }
+}
+
+/// Open a watcher for the shutdown signals.
+///
+/// Rust's `shutdown_signal` opens its watcher inline; splitting the open out
+/// lets a test raise a signal into a watcher it controls.
+pub fn open_shutdown_watcher() -> Result<std.sys.SignalWatcher, str> needs { std.sys.Signals } {
+    let outcome = try std.sys.Signals.open(watched_signals())
+    match outcome {
+        .Ok(watcher) => .Ok(watcher)
+        .Err(e) => .Err("failed to watch for shutdown signals: $e")
+    }
+}
+
+/// Wait for one shutdown signal on `watcher`, then close it.
+pub fn shutdown_reason(move watcher: std.sys.SignalWatcher) -> ShutdownReason
+    needs { std.sys.Signals } {
+    let outcome = try std.sys.Signals.wait(watcher, .None)
+    let reason = match outcome {
+        .Ok(signal) => reason_of_opt(signal)
+        .Err(_) => ShutdownReason.CtrlC
+    }
+    let closed = try std.sys.SignalWatcher.close(move watcher)
+    let _ = closed
+    reason
+}
+
+/// Wait for Ctrl+C, SIGTERM, or terminal hangup.
+pub fn shutdown_signal() -> ShutdownReason needs { std.sys.Signals } {
+    match open_shutdown_watcher() {
+        .Ok(watcher) => shutdown_reason(move watcher)
+        .Err(_) => .CtrlC
+    }
+}
+
+/// Cancel `cancel` on SIGINT, SIGTERM or SIGHUP without bypassing operation
+/// teardown.
+///
+/// The returned task owns the watch. Rust aborts it when the guard drops;
+/// Blood has no drop guard, so the caller cancels or joins it explicitly when
+/// the operation ends.
+pub fn cancel_on_shutdown(cancel: std.tasks.CancelToken)
+    needs { std.tasks.Tasks, std.sys.Signals } {
+    let _ = shutdown_signal()
+    cancel.cancel()
+}

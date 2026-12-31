@@ -18,7 +18,7 @@ fn sample() -> UserSettings {
 }
 
 test "settings: save and load round trip" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Env.Empty } {
         std.sys.Fs.make_dir_all("/tmp") ?? std.test.fail_msg("make dir")
         let path = "/tmp/settings-roundtrip.json"
         save_to(sample(), path) ?? std.test.fail_msg("write settings")

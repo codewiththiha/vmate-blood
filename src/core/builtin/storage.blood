@@ -7,7 +7,7 @@
 namespace vmate_blood.core.builtin.storage
 
 /// Materialize `cfg` into `dir`, returning the written path.
-pub fn materialize(cfg: vmate_blood.core.builtin.BuiltinConfig, dir: str) -> str needs { std.sys.Fs, std.sys.Env } fails { StoreError } {
+pub fn materialize(cfg: vmate_blood.core.builtin.BuiltinConfig, dir: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { StoreError } {
     let hp = match vmate_blood.core.builtin.host_port(cfg.clone()) {
         .Some(p) => p
         .None => fail .BadRemote { remote: cfg.remote.clone() }
@@ -21,14 +21,16 @@ pub fn materialize(cfg: vmate_blood.core.builtin.BuiltinConfig, dir: str) -> str
     let wanted = std.bytes.of_str(content)
     let same = std.bytes.cmp(existing.view_of(), wanted.view_of()) == .Equal
     if same {
+        vmate_blood.core.system.root.repair_ownership(path.clone())
         return path
     }
     std.sys.Fs.write_atomic(path, std.bytes.of_str(content)) catch { _ => fail .CannotWrite { path: path.clone(), dir: dir.clone() } }
+    vmate_blood.core.system.root.repair_ownership(path.clone())
     path
 }
 
 /// Refuse symlinks along the generated directories under the builtin root.
-fn repair_generated_directories(dir: str) -> () needs { std.sys.Fs, std.sys.Env } fails { StoreError } {
+fn repair_generated_directories(dir: str) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { StoreError } {
     let root = vmate_blood.core.paths.builtin_dir() catch { _ => { return } }
     if !dir.starts_with(root) {
         return
@@ -36,6 +38,7 @@ fn repair_generated_directories(dir: str) -> () needs { std.sys.Fs, std.sys.Env 
     let current = dir.clone()
     while current.starts_with(root) {
         reject_symlink(current.clone())?
+        vmate_blood.core.system.root.repair_ownership(current.clone())
         let parent = std.path.parent(current) catch { _ => { return } }
         if parent == current {
             return

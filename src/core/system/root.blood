@@ -1,0 +1,218 @@
+/// Root privilege handling, sudo elevation and ownership repair, mirroring
+/// `vmate-core/src/system/root.rs`.
+///
+/// The elevated half of a `sudo` re-exec must resolve the same home, config
+/// directory, database and settings as the invoking user's run. Linux `sudo`
+/// resets `HOME` to `/root`, which used to split vmate's storage in two: an
+/// elevated `scan` wrote `/root/.config/vmate-cli/vmate.db` while `recent`
+/// (which never elevates) read `~/.config/vmate-cli/vmate.db` and reported an
+/// empty history. macOS `sudo` keeps `HOME`, so the split only showed up on
+/// Linux. Carrying the environment across `sudo` fixes both.
+///
+/// Ownership repair is best effort by design: a failed chown must never abort
+/// a scan.
+namespace vmate_blood.core.system.root
+
+/// Environment keys carried across a `sudo` re-exec so the elevated half
+/// resolves the same home, config directory, database and settings as the
+/// invoking user's run does.
+const CARRIED_ENV: [str; 16] = [
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TERM",
+    "LANG",
+    "LC_ALL",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "VMATE_DB",
+    "VMATE_OPENVPN_BIN",
+    "IPINFO_TOKEN",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+]
+
+/// Marker proving this process is already the elevated half of a re-exec. A
+/// sudo policy that leaves us unprivileged must never loop on sudo.
+const ELEVATED_MARKER: str = "VMATE_ELEVATED"
+
+/// Why privileges could not be obtained for an operation.
+@derive(Eq)
+pub enum RootError {
+    /// The process was elevated with sudo but is still not root.
+    StillUnprivileged
+    /// Root is required but the run is not interactive, so sudo cannot prompt.
+    NotInteractive
+}
+
+/// Error text for `RootError`, matching the original messages.
+pub fn error_text(e: RootError) -> str {
+    match e {
+        .StillUnprivileged => "vmate-blood was elevated with sudo but is still not root, so it cannot continue\nhint: check `sudo -v`, or run `sudo vmate-blood ...` yourself"
+        .NotInteractive => "vmate-blood needs root to continue\nhint: run `sudo vmate-blood ...`"
+    }
+}
+
+/// The key part of a `KEY=value` assignment.
+pub fn key_of(assignment: str) -> str {
+    let parts = assignment.split("=")
+    parts.get_cloned(0) ?? "".clone()
+}
+
+/// Whether the current process runs as uid 0.
+pub fn is_root() -> bool {
+    match std.os.current_euid() {
+        .Some(uid) => { uid == 0u32 }
+        .None => { false }
+    }
+}
+
+/// The user who invoked `sudo`, when this process is the elevated half.
+pub fn sudo_user() -> Option<str> needs { std.sys.Env } {
+    std.sys.Env.var_non_empty("SUDO_USER")
+}
+
+/// The invoking user's uid/gid, when this process is the elevated half.
+pub fn sudo_uid_gid() -> Option<(u32, u32)> needs { std.sys.Env } {
+    if !is_root() {
+        return .None
+    }
+    let uid = std.sys.Env.var_non_empty("SUDO_UID")
+    let gid = std.sys.Env.var_non_empty("SUDO_GID")
+    match (uid, gid) {
+        (.Some(uid_text), .Some(gid_text)) => {
+            let uid = std.num.parse_u64(uid_text) catch { _ => { return .None } }
+            let gid = std.num.parse_u64(gid_text) catch { _ => { return .None } }
+            .Some((uid.to_u32(), gid.to_u32()))
+        }
+        _ => .None
+    }
+}
+
+/// Whether this process is the elevated half of a sudo re-exec.
+pub fn is_elevated() -> bool needs { std.sys.Env } {
+    match std.sys.Env.var_non_empty(ELEVATED_MARKER) {
+        .Some(_) => true
+        .None => false
+    }
+}
+
+/// `KEY=value` assignments that re-create the user's identity after `sudo`.
+pub fn carried_environment() -> Vec<str> needs { std.sys.Env } {
+    let out = Vec.new<str>()
+    for key in CARRIED_ENV {
+        match std.sys.Env.var_non_empty(key) {
+            .Some(value) => {
+                out.push("$key=$value".clone())
+            }
+            .None => {}
+        }
+    }
+    out.push("$ELEVATED_MARKER=1".clone())
+    out
+}
+
+/// Whether the run may prompt the user (an interactive terminal).
+///
+/// Blood's `std.os` does not expose `isatty`, so this reports false and the
+/// caller must treat a non-interactive run as "cannot prompt for a password".
+/// The CLI layer decides whether to elevate at all.
+pub fn interactive() -> bool {
+    false
+}
+
+/// Hand ownership of `path` back to the user who invoked `sudo`.
+///
+/// Best effort by design: a failed repair must never abort a scan or a
+/// connect. Rust calls `chown(2)` directly; Blood's std exposes no chown, so
+/// the repair runs the `chown` utility instead — the same effect, one extra
+/// process. Nothing happens when the process is not the elevated half.
+pub fn repair_ownership(path: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match sudo_uid_gid() {
+        .Some((uid, gid)) => {
+            let exists = std.sys.Fs.exists(path) catch { _ => false }
+            if !exists {
+                return
+            }
+            let cmd = std.sys.command("chown")
+            cmd.args.push("$uid:$gid".clone())
+            cmd.args.push(path.clone())
+            let outcome = try std.sys.Process.run_status(cmd)
+            let _ = outcome
+        }
+        .None => {}
+    }
+}
+
+/// The argument vector that re-executes vmate under `sudo` with the user's
+/// identity re-applied.
+///
+/// `sudo` resets the environment (and, on Linux, resets HOME to /root), so
+/// the user's identity is re-applied by `env` *after* sudo. That works with
+/// a stock sudoers file, where `-E` would be refused.
+pub fn elevate_args(exe: str, args: Vec<str>) -> Vec<str> needs { std.sys.Env } {
+    let out = Vec.new<str>()
+    out.push("sudo".clone())
+    out.push("env".clone())
+    for assignment in carried_environment() {
+        out.push(assignment.clone())
+    }
+    out.push(exe.clone())
+    for arg in args {
+        out.push(arg.clone())
+    }
+    out
+}
+
+/// One-line privilege status for the `doctor` command.
+pub fn root_summary() -> str needs { std.sys.Env } {
+    if !is_root() {
+        return "no".clone()
+    }
+    match sudo_user() {
+        .Some(user) => "yes (elevated via sudo as $user)".clone()
+        .None => "yes".clone()
+    }
+}
+
+/// Whether this run must not try to elevate.
+pub fn elevation_disabled(no_elevate: bool) -> bool needs { std.sys.Env } {
+    if no_elevate {
+        return true
+    }
+    match std.sys.Env.var_non_empty("VMATE_NO_ELEVATE") {
+        .Some(_) => true
+        .None => false
+    }
+}
+
+/// Ensure the process has root privileges for `context`.
+///
+/// * Already root -> ok.
+/// * Elevation disabled -> ok with a warning; OpenVPN will likely fail. This
+///   is the escape hatch used by tests and CI.
+/// * Already elevated but still unprivileged -> error, so a broken sudo
+///   policy cannot loop forever.
+/// * Not interactive -> error explaining how to run elevated.
+///
+/// Re-executing under `sudo` happens in the CLI layer, which owns the process
+/// exit; this function only decides whether elevation is required and
+/// permitted.
+pub fn require_root_for(context: str, no_elevate: bool) -> Result<str, RootError> needs { std.sys.Env } {
+    if is_root() {
+        return .Ok("ok".clone())
+    }
+    if elevation_disabled(no_elevate) {
+        return .Ok("warn: running without root privileges to $context; OpenVPN will likely fail".clone())
+    }
+    if is_elevated() {
+        return .Err(.StillUnprivileged)
+    }
+    if !interactive() {
+        return .Err(.NotInteractive)
+    }
+    .Ok("elevate".clone())
+}
