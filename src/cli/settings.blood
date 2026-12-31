@@ -4,6 +4,8 @@
 /// The filter error carries the original's hint text for two-letter country
 /// codes. An explicit `--db` path is `~`-expanded; otherwise the default
 /// database path (creating the config directory if needed) is used.
+/// Environment fallbacks (`VMATE_DB`, `VMATE_OPENVPN_BIN`, `IPINFO_TOKEN`)
+/// fill values the flags left unset, mirroring clap's `env:` handling.
 namespace vmate_blood.cli.settings
 
 /// Effective configuration for a run.
@@ -39,17 +41,33 @@ pub fn from_cli(cli: vmate_blood.cli.args.Cli) -> Settings needs { std.sys.Env, 
         fail .BadFilter { detail: vmate_blood.core.country.error_text(e) }
     } }
 
-    let db_path = match cli.db {
+    let db_source: Option<str> = match cli.db.clone() {
+        .Some(path) => .Some(path)
+        .None => std.sys.Env.var_non_empty("VMATE_DB")
+    }
+    let db_path = match db_source {
         .Some(path) => vmate_blood.core.paths.expand(path) catch { _ => { fail .Path { detail: "cannot expand --db path".clone() } } }
         .None => vmate_blood.core.paths.default_db_path() catch { _ => { fail .Path { detail: "cannot determine database path".clone() } } }
     }
 
+    let openvpn_bin = match std.sys.Env.var_non_empty("VMATE_OPENVPN_BIN") {
+        .Some(v) => {
+            let flag = cli.openvpn_bin.clone()
+            if flag == "openvpn" { v } else { flag }
+        }
+        .None => cli.openvpn_bin.clone()
+    }
+    let ipinfo_token: Option<str> = match cli.ipinfo_token.clone() {
+        .Some(t) => .Some(t)
+        .None => std.sys.Env.var_non_empty("IPINFO_TOKEN")
+    }
+
     Settings {
         db_path: db_path
-        openvpn_bin: cli.openvpn_bin.clone()
+        openvpn_bin: openvpn_bin
         killall_enabled: cli.killall
         no_elevate: cli.no_elevate
-        ipinfo_token: cli.ipinfo_token.clone()
+        ipinfo_token: ipinfo_token
         filter: filter
         save_defaults: cli.save_defaults
     }

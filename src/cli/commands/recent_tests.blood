@@ -1,5 +1,7 @@
 /// Tests for `vmate_blood.cli.commands.recent`: the plain table text and
-/// the filtered listing over a seeded file database.
+/// the filtered listing over a seeded file database. Covers the empty
+/// database messages, `--limit`, and `--copy-first` payload capture.
+/// Mirrors the Rust `recent` command output formats.
 namespace vmate_blood.cli.commands.recent
 
 /// A stored successful config at `path` in `country`.

@@ -2,12 +2,42 @@
 
 The vmate project, written in [Blood](https://blood-lang.org) — a store-backed, ownership-first systems language (pre-alpha v0.0.28).
 
+This repository is the Blood port of **vmate-cli 1.2.4** (`b3673df`): an OpenVPN config scanner, tester and connector. The full CLI is implemented — `scan`, `connect`, `recent`, `all`, `export`, `managed`, `doctor` and `completions` — with behaviour, messages, exit codes and on-disk formats (SQLite schema, settings file, generated configs) matching the Rust original. The Rust `ui/*` terminal UI is deferred to the later GUI phase; the console fallbacks are in place.
+
+## Build and run
+
+```sh
+blood build     # produces ./vmate_blood
+./vmate_blood --help
+./vmate_blood doctor
+./vmate_blood scan /path/to/configs
+./vmate_blood recent
+```
+
+Global options (before the subcommand): `-v/--verbose`, `-f/--filter JP,KR`, `--db`, `--openvpn-bin`, `--killall`, `--no-elevate`, `--ipinfo-token`, `--save-defaults`. `--version` prints `1.2.4`.
+
+Environment variables (flags win over env):
+
+| Variable | Meaning |
+| --- | --- |
+| `VMATE_DB` | SQLite database path (default: `~/.config/vmate-cli/vmate.db`) |
+| `VMATE_OPENVPN_BIN` | OpenVPN binary to run (default: `openvpn`) |
+| `IPINFO_TOKEN` | ipinfo.io API token (default: the built-in free key) |
+
 ## Layout
 
 ```
-package.blood   Blood package manifest (name: vmate_blood, entry: vmate_blood.main)
-main.blood      Entry point + inline tests
-AGENTS.md       Notes for coding agents working in this repo
+package.blood        Blood package manifest (name: vmate_blood, entry: vmate_blood.main)
+package.lock         Pinned dependency graph (regenerate with `blood pkg update`)
+src/main.blood       Entry point: parse, env-aware settings resolution, dispatch
+src/cli/             Argument definitions, settings resolution, printing, DB glue
+src/cli/commands/    One module per subcommand (doctor, completions, export,
+                     recent, scan, connect, all, managed), each with tests
+src/core/            Domain core mirroring vmate-core: builtin providers, connect
+                     loop, SQLite repo, export, geo lookup, OpenVPN parsing and
+                     process handling, scan service, system helpers
+AGENTS.md            Notes for coding agents working in this repo
+CHANGELOG.md         Change history
 ```
 
 ## Toolchain
@@ -23,6 +53,7 @@ blood test        # run tests
 blood lint        # style/lint checks
 blood build       # build binary
 blood run         # run entry
+python3 scripts/check_style.py comments   # comment style gate (also in CI)
 ```
 
 ## CI

@@ -1,5 +1,7 @@
 /// Tests for `vmate_blood.cli.commands.doctor`: the check list keeps the
-/// original order and reports a healthy in-memory environment.
+/// original order (openvpn, killall, DB, WAL, counts, root, platform,
+/// home, config dir, access, terminal, clipboard, token, killall switch)
+/// and reports a healthy in-memory environment.
 namespace vmate_blood.cli.commands.doctor
 
 /// A fixed environment with a test home directory.

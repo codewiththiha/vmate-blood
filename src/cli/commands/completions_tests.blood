@@ -1,5 +1,7 @@
 /// Tests for `vmate_blood.cli.commands.completions`: shell names, the
-/// generated scripts, install targets and the install run.
+/// generated scripts (bash, zsh, fish), install targets and the install
+/// run. Covers both `--print` output and the file-install paths with
+/// fake filesystem and environment layers.
 namespace vmate_blood.cli.commands.completions
 
 /// A fixed environment with a test home directory.

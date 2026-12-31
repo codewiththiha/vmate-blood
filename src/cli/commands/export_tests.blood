@@ -1,5 +1,7 @@
 /// Tests for `vmate_blood.cli.commands.export`: the filter narrows the
 /// exported pairs, and a seeded repository exports under prefixed names.
+/// Also covers the empty-database refusal and the destination summary
+/// line, mirroring the Rust `export` command.
 namespace vmate_blood.cli.commands.export
 
 /// A stored successful config at `path` in `country`.

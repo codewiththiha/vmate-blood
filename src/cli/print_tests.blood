@@ -1,5 +1,7 @@
 /// Tests for `vmate_blood.cli.print`: the ASCII table rendering, the
-/// decimal text helpers and the OSC 52 copy payload.
+/// decimal text helpers and the OSC 52 copy payload. Exercises column
+/// sizing, multi-row tables and the clipboard fallback to stdout.
+/// Pure rendering checks; no terminal interaction is required.
 namespace vmate_blood.cli.print
 
 test "print: table pads every column to its widest cell" {
