@@ -1,0 +1,266 @@
+/// `vmate-cli scan`: discover configs, test them concurrently, store and
+/// report, mirroring the Rust command.
+///
+/// The pipeline resolves tunables (explicit flag, then persisted setting,
+/// then built-in), picks the directory (explicit, or the materialized
+/// built-ins for the chosen provider/proto), runs the core scan service,
+/// prints the final report and optionally exports the fresh matches.
+namespace vmate_blood.cli.commands.scan
+
+/// Plain stdout lines for verbose scans, mirroring `VerboseReporter`;
+/// the animated bar reporter is deferred with the TUI phase.
+pub layer VerboseProgress: vmate_blood.core.scan.report.ScanProgress needs { std.sys.Stdio } {
+    fn total(total: u64) {
+        vmate_blood.cli.print.out("Testing $total configs\n")
+    }
+
+    fn tested() { }
+
+    fn ok() { }
+
+    fn matched() { }
+
+    fn success(path: str, country: str) {
+        vmate_blood.cli.print.out("[SUCCESS] $path --- $country\n")
+    }
+
+    fn failed(path: str) {
+        vmate_blood.cli.print.out("[FAILED] $path\n")
+    }
+
+    fn finish() { }
+}
+
+/// Resolve `(workers, limit, timeout_secs)` as explicit flag, then
+/// persisted setting, then built-in default.
+pub fn resolve_defaults(
+    args: vmate_blood.cli.args.ScanArgs,
+    us: vmate_blood.core.settings.UserSettings,
+) -> (u64, u64, u64) {
+    (
+        vmate_blood.core.settings.max_workers(us, args.max),
+        vmate_blood.core.settings.limit(us, args.limit),
+        vmate_blood.core.settings.scan_timeout_secs(us, args.timeout_secs),
+    )
+}
+
+/// Persist the explicitly-passed scan defaults to the settings file at
+/// `path`, printing the confirmation the original prints.
+pub fn persist_defaults(args: vmate_blood.cli.args.ScanArgs, path: str) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let us = vmate_blood.core.settings.load_from(path.clone())
+    vmate_blood.core.settings.persist_scan(mut us, vmate_blood.core.settings.ScanDefaults {
+        max_workers: args.max
+        limit: args.limit
+        timeout_secs: args.timeout_secs
+    })
+    vmate_blood.core.settings.save_to(us, path.clone()) catch { _ => { return .Err("cannot save scan defaults") } }
+    vmate_blood.cli.print.out("Saved scan defaults to $path\n")
+    .Ok(())
+}
+
+/// Write one `.ovpn` file per built-in config into `dir`; returns the count.
+pub fn materialize_into(provider: vmate_blood.core.builtin.Provider, proto: vmate_blood.core.builtin.Proto, dir: str) -> Result<u64, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let configs = vmate_blood.core.builtin.enumerate(provider, proto)
+    let count = configs.len()
+    for cfg in configs {
+        vmate_blood.core.builtin.storage.materialize(cfg, dir.clone()) catch { e => { return .Err(store_error_text(e)) } }
+    }
+    .Ok(count)
+}
+
+/// The failure text for a built-in materialize failure.
+fn store_error_text(e: vmate_blood.core.builtin.storage.StoreError) -> str {
+    match e {
+        .BadRemote { remote } => "bad built-in remote: $remote".clone()
+        .CannotCreateDir { dir } => "cannot create directory $dir".clone()
+        .Symlink { path } => "refusing symlink at $path".clone()
+        .CannotWrite { path, dir } => "cannot write $path into $dir".clone()
+    }
+}
+
+/// Materialize the built-in configs for `provider_name`/`proto_name` into
+/// `builtin_dir/<provider>/<proto>/`, announce them, and return the dir.
+pub fn materialize_builtins(provider_name: str, proto_name: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let provider = match vmate_blood.core.builtin.provider_from_name(provider_name.clone()) {
+        .Some(found) => found
+        .None => { return .Err("unknown provider '$provider_name'; available: vpn-gate") }
+    }
+    let proto = match vmate_blood.core.builtin.proto_from_name(proto_name.clone()) {
+        .Some(found) => found
+        .None => { return .Err("invalid proto '$proto_name'; use udp or tcp") }
+    }
+    let base = vmate_blood.core.paths.builtin_dir() catch { _ => { return .Err("cannot resolve the built-in config directory") } }
+    let dir = std.path.join(std.path.join(base, vmate_blood.core.builtin.provider_name(provider)), vmate_blood.core.builtin.proto_as_str(proto))
+    let counted = materialize_into(provider, proto, dir.clone())
+    let count = match counted {
+        .Ok(found) => found
+        .Err(message) => { return .Err(message) }
+    }
+    vmate_blood.cli.print.out("Scanning ${vmate_blood.core.builtin.provider_name(provider)} built-in configs ($count remotes, proto ${vmate_blood.core.builtin.proto_as_str(proto)})\n")
+    .Ok(dir)
+}
+
+/// The scan report plus the still-open repository cell, for `all`.
+pub struct PipelineResult {
+    report: vmate_blood.core.scan.report.ScanReport
+    cell: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>
+}
+
+/// The full scan orchestration, mirroring `scan_pipeline`: DB opening,
+/// option resolution, the scan itself, cancellation trimming, the report
+/// and the export hook. The caller owns the returned cell.
+pub fn pipeline(
+    settings: vmate_blood.cli.settings.Settings,
+    args: vmate_blood.cli.args.ScanArgs,
+    verbose: u64,
+) -> Result<PipelineResult, str> needs {
+    std.os.Libc,
+    std.sys.Clock,
+    std.sys.Dns,
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Random,
+    std.sys.Stdio,
+    std.tasks.Tasks,
+    http.Client,
+    vmate_blood.core.ovpn.process.VpnTester,
+    vmate_blood.core.scan.report.ScanProgress,
+} {
+    let us = vmate_blood.core.settings.load()
+    let resolved = resolve_defaults(args, us)
+    let dir = match args.dir {
+        .Some(found) => found
+        .None => {
+            let made = materialize_builtins(args.provider.clone(), args.proto.clone())
+            match made {
+                .Ok(found) => found
+                .Err(message) => { return .Err(message) }
+            }
+        }
+    }
+    let repo = match vmate_blood.cli.db.open_db(settings.db_path.clone()) {
+        .Ok(found) => found
+        .Err(message) => { return .Err(message) }
+    }
+    let cell = vmate_blood.cli.db.cell_of(move repo)
+    let locator = vmate_blood.core.geo.new_locator(settings.ipinfo_token.clone())
+    let source = std.tasks.CancelSource.new()
+    let token = std.tasks.CancelSource.token(source)
+    let options = vmate_blood.core.scan.report.ScanOptions {
+        dir: dir
+        limit: resolved.1
+        timeout_ms: resolved.2 * 1000000u64
+        workers: resolved.0
+        modify: args.modify
+        backup: args.backup
+        no_save: args.no_save
+        filter: vmate_blood.core.filter.copy(settings.filter)
+    }
+    let outcome = if verbose == 0u64 {
+        vmate_blood.core.scan.service.scan(options, cell, move locator, token)
+    } else {
+        provide { VerboseProgress } {
+            vmate_blood.core.scan.service.scan(options, cell, move locator, token)
+        }
+    }
+    let report = match outcome {
+        .Err(message) => {
+            std.tasks.CancelSource.close(move source)
+            vmate_blood.cli.db.close_cell(move cell)
+            return .Err(message)
+        }
+        .Ok(found) => found
+    }
+    let report = if std.tasks.CancelToken.is_cancelled(token) {
+        vmate_blood.cli.print.out("Scan cancelled; disconnected all probes.\n")
+        vmate_blood.core.scan.report.ScanReport {
+            scanned: report.scanned
+            tested: report.tested
+            success: report.success
+            matched: 0u64
+            matched_configs: Vec.new<vmate_blood.core.scan.report.ScanMatch>()
+            saved_to_db: report.saved_to_db
+            filter: report.filter.clone()
+        }
+    } else {
+        report
+    }
+    print_report(report, settings.db_path.clone())
+    match args.export {
+        .Some(raw_dest) => {
+            let dest = vmate_blood.core.paths.expand(raw_dest) catch { _ => {
+                std.tasks.CancelSource.close(move source)
+                vmate_blood.cli.db.close_cell(move cell)
+                return .Err("cannot expand the export directory")
+            } }
+            let pairs = Vec.new<(str, str)>()
+            for found in report.matched_configs.clone() {
+                pairs.push((found.path.clone(), vmate_blood.core.country.text(found.country)))
+            }
+            let exported = vmate_blood.core.export.service.export_pairs(pairs, dest.clone())
+            match exported {
+                .Ok(result) => {
+                    vmate_blood.cli.print.out("\nExported ${result.exported} of ${result.total} configs to ${result.dest}\n")
+                }
+                .Err(e) => {
+                    std.tasks.CancelSource.close(move source)
+                    vmate_blood.cli.db.close_cell(move cell)
+                    return .Err(vmate_blood.core.export.service.error_text(e))
+                }
+            }
+        }
+        .None => {}
+    }
+    std.tasks.CancelSource.close(move source)
+    .Ok(PipelineResult { report: report, cell: cell })
+}
+
+/// Print the final scan report exactly as the original does.
+pub fn print_report(report: vmate_blood.core.scan.report.ScanReport, db_path: str) needs { std.sys.Stdio } {
+    vmate_blood.cli.print.out("\n--- Final Result ---\n")
+    for found in report.matched_configs {
+        vmate_blood.cli.print.out("${vmate_blood.core.country.text(found.country)} -- ${found.path}\n")
+    }
+    vmate_blood.cli.print.out("Found matched: ${report.matched}\n")
+    vmate_blood.cli.print.out("Found total:   ${report.success}\n")
+    vmate_blood.cli.print.out("Scanned:       ${report.scanned}\n")
+    vmate_blood.cli.print.out("Filter:        ${report.filter}\n")
+    if report.saved_to_db {
+        vmate_blood.cli.print.out("Saved to database: $db_path\n")
+    }
+}
+
+/// `vmate-cli scan`: persist defaults when asked, else run the pipeline
+/// and close the repository before returning.
+pub fn run(
+    settings: vmate_blood.cli.settings.Settings,
+    args: vmate_blood.cli.args.ScanArgs,
+    verbose: u64,
+) -> Result<(), str> needs {
+    std.os.Libc,
+    std.sys.Clock,
+    std.sys.Dns,
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Random,
+    std.sys.Stdio,
+    std.tasks.Tasks,
+    http.Client,
+    vmate_blood.core.ovpn.process.VpnTester,
+    vmate_blood.core.scan.report.ScanProgress,
+} {
+    if settings.save_defaults {
+        let path = vmate_blood.core.paths.settings_path() catch { _ => { return .Err("cannot resolve the settings path") } }
+        return persist_defaults(args, path)
+    }
+    let piped = pipeline(settings, args, verbose)
+    match piped {
+        .Ok(result) => {
+            vmate_blood.cli.db.close_cell(move result.cell)
+            .Ok(())
+        }
+        .Err(message) => .Err(message)
+    }
+}

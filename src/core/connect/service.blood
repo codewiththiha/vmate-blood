@@ -242,16 +242,17 @@ const MONITOR_SLICE_NS: u64 = 100000000u64
 ///
 /// `repo` is the shared database cell the caller owns; `bin` is the
 /// OpenVPN binary; `cancel` and the optional `watcher` ask the session to
-/// stop (a pending shutdown signal cancels the token). Every spawned
-/// process is registered and reaped by the loop itself; the cleanup sweep
-/// at the end is the safety net, exactly as the original's guard drop was.
+/// stop (a pending shutdown signal cancels the token). The watcher is
+/// owned by this call and closed on the way out. Every spawned process is
+/// registered and reaped by the loop itself; the cleanup sweep at the end
+/// is the safety net, exactly as the original's guard drop was.
 pub fn run(
     move queue: vmate_blood.core.connect.queue.ConnectQueue,
     options: ConnectOptions,
     repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
     bin: str,
     cancel: std.tasks.CancelToken,
-    watcher: Option<std.sys.SignalWatcher>,
+    move watcher: Option<std.sys.SignalWatcher>,
 ) -> Result<(), str> needs {
     std.sys.Clock,
     std.sys.Fs,
@@ -264,6 +265,10 @@ pub fn run(
 } {
     let result = run_queue(move queue, options, repo, bin, cancel, watcher)
     vmate_blood.core.system.killer.cleanup_all()
+    match watcher {
+        .Some(w) => { let _ = try std.sys.Signals.close(move w) }
+        .None => {}
+    }
     result
 }
 
@@ -294,9 +299,9 @@ fn run_queue(
         if shutdown_requested(watcher, cancel) {
             break
         }
-        let mut budget = new_budget(options.retry_count)
-        let mut last_reason: Option<str> = .None
-        let mut reconnecting = false
+        let budget = new_budget(options.retry_count)
+        let last_reason: Option<str> = .None
+        let reconnecting = false
         loop {
             if shutdown_requested(watcher, cancel) {
                 vmate_blood.core.connect.host.ConnectHost.finish()
@@ -316,7 +321,7 @@ fn run_queue(
             reconnecting = false
             let args = vmate_blood.core.ovpn.process.connect_args(candidate.path.clone())
             let spawned = vmate_blood.core.ovpn.process.spawn_openvpn(bin.clone(), args)
-            let mut handle = match spawned {
+            let handle = match spawned {
                 .Ok(child) => child
                 .Err(e) => {
                     let text = vmate_blood.core.ovpn.process.spawn_error_text(e)

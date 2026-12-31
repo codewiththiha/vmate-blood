@@ -267,45 +267,47 @@ fn loop_options(retry_count: u32, grace_ns: u64) -> ConnectOptions {
 
 /// One candidate for the loop, from the seeded row at `path`.
 fn one_candidate(id: i64, path: str) -> vmate_blood.core.connect.queue.ConnectQueue {
-    let mut candidates = Vec.new<vmate_blood.core.connect.queue.Candidate>()
+    let candidates = Vec.new<vmate_blood.core.connect.queue.Candidate>()
     candidates.push(vmate_blood.core.connect.queue.Candidate { id: id, path: path.clone(), country: "JP".clone() })
     vmate_blood.core.connect.queue.seeded(move candidates, 7u64)
 }
 
-/// The poll plan for the skip test: two no-ops, then next.
+/// The poll plan for the skip test: two no-ops, then next; the skipped
+/// candidate cycles back (the queue's deferred refill), so quit ends it.
 fn make_plan() -> Vec<str> {
-    let mut plan = Vec.new<str>()
+    let plan = Vec.new<str>()
     plan.push("verbose".clone())
     plan.push("verbose".clone())
     plan.push("next".clone())
+    plan.push("quit".clone())
     plan
 }
 
 /// The poll plan for the quit test: quit at the first poll.
 fn quit_plan() -> Vec<str> {
-    let mut plan = Vec.new<str>()
+    let plan = Vec.new<str>()
     plan.push("quit".clone())
     plan
 }
 
 test "loop: repeated handshake failures drop the config" {
-    provide { std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         let dir = "/tmp/vmateb-loop-drop".clone()
         let bin = write_fake_openvpn(dir.clone())
-        let seeded = seed(dir.clone(), "fail_one.ovpn".clone())
+        let seeded = seed(dir.clone(), "fail_one.ovpn".clone())?
         let path = std.path.join(dir.clone(), "fail_one.ovpn")
         let log = std.sync.Shared.new_mutex<HostLog>(HostLog { statuses: Vec.new<str>(), notifies: Vec.new<str>(), plan: Vec.new<str>(), polls: 0u64 })
         let mirror = std.sync.Shared.share(log)
-        let source = std.tasks.CancelSource.new()
-        let token = std.tasks.CancelSource.token(source)
         provide { RecordingHost(move mirror) } {
+            let source = std.tasks.CancelSource.new()
+            let token = std.tasks.CancelSource.token(source)
             let outcome = run(move one_candidate(seeded.candidate_id, path.clone()), loop_options(2u32, 5000000000u64), seeded.cell, bin, token, .None)
             match outcome {
                 .Ok(()) => {}
                 .Err(message) => { std.test.fail_msg("loop failed: $message") }
             }
+            std.tasks.CancelSource.close(move source)
         }
-        std.tasks.CancelSource.close(move source)
         assert !config_exists(seeded.cell, path.clone())
         assert any_contains(host_notifies(log), "removed fail_one.ovpn from recent list after 2 failed attempt(s)")
         std.sync.Shared.release_mutex_with(move seeded.cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
@@ -314,23 +316,23 @@ test "loop: repeated handshake failures drop the config" {
 }
 
 test "loop: connect-then-crash drops after the budget" {
-    provide { std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         let dir = "/tmp/vmateb-loop-crash".clone()
         let bin = write_fake_openvpn(dir.clone())
-        let seeded = seed(dir.clone(), "crash_one.ovpn".clone())
+        let seeded = seed(dir.clone(), "crash_one.ovpn".clone())?
         let path = std.path.join(dir.clone(), "crash_one.ovpn")
         let log = std.sync.Shared.new_mutex<HostLog>(HostLog { statuses: Vec.new<str>(), notifies: Vec.new<str>(), plan: Vec.new<str>(), polls: 0u64 })
         let mirror = std.sync.Shared.share(log)
-        let source = std.tasks.CancelSource.new()
-        let token = std.tasks.CancelSource.token(source)
         provide { RecordingHost(move mirror) } {
+            let source = std.tasks.CancelSource.new()
+            let token = std.tasks.CancelSource.token(source)
             let outcome = run(move one_candidate(seeded.candidate_id, path.clone()), loop_options(2u32, 60000000000u64), seeded.cell, bin, token, .None)
             match outcome {
                 .Ok(()) => {}
                 .Err(message) => { std.test.fail_msg("loop failed: $message") }
             }
+            std.tasks.CancelSource.close(move source)
         }
-        std.tasks.CancelSource.close(move source)
         assert !config_exists(seeded.cell, path.clone())
         assert any_contains(host_notifies(log), "removed crash_one.ovpn from recent list after 2 failed attempt(s)")
         std.sync.Shared.release_mutex_with(move seeded.cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
@@ -339,23 +341,23 @@ test "loop: connect-then-crash drops after the budget" {
 }
 
 test "loop: next keeps the row and counts the skip" {
-    provide { std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         let dir = "/tmp/vmateb-loop-next".clone()
         let bin = write_fake_openvpn(dir.clone())
-        let seeded = seed(dir.clone(), "good_one.ovpn".clone())
+        let seeded = seed(dir.clone(), "good_one.ovpn".clone())?
         let path = std.path.join(dir.clone(), "good_one.ovpn")
         let log = std.sync.Shared.new_mutex<HostLog>(HostLog { statuses: Vec.new<str>(), notifies: Vec.new<str>(), plan: make_plan(), polls: 0u64 })
         let mirror = std.sync.Shared.share(log)
-        let source = std.tasks.CancelSource.new()
-        let token = std.tasks.CancelSource.token(source)
         provide { RecordingHost(move mirror) } {
+            let source = std.tasks.CancelSource.new()
+            let token = std.tasks.CancelSource.token(source)
             let outcome = run(move one_candidate(seeded.candidate_id, path.clone()), loop_options(2u32, 5000000000u64), seeded.cell, bin, token, .None)
             match outcome {
                 .Ok(()) => {}
                 .Err(message) => { std.test.fail_msg("loop failed: $message") }
             }
+            std.tasks.CancelSource.close(move source)
         }
-        std.tasks.CancelSource.close(move source)
         assert config_exists(seeded.cell, path.clone())
         let tally = counts(seeded.cell, path.clone())
         assert tally.1 == 1i64
@@ -366,23 +368,23 @@ test "loop: next keeps the row and counts the skip" {
 }
 
 test "loop: quit keeps the row" {
-    provide { std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         let dir = "/tmp/vmateb-loop-quit".clone()
         let bin = write_fake_openvpn(dir.clone())
-        let seeded = seed(dir.clone(), "good_two.ovpn".clone())
+        let seeded = seed(dir.clone(), "good_two.ovpn".clone())?
         let path = std.path.join(dir.clone(), "good_two.ovpn")
         let log = std.sync.Shared.new_mutex<HostLog>(HostLog { statuses: Vec.new<str>(), notifies: Vec.new<str>(), plan: quit_plan(), polls: 0u64 })
         let mirror = std.sync.Shared.share(log)
-        let source = std.tasks.CancelSource.new()
-        let token = std.tasks.CancelSource.token(source)
         provide { RecordingHost(move mirror) } {
+            let source = std.tasks.CancelSource.new()
+            let token = std.tasks.CancelSource.token(source)
             let outcome = run(move one_candidate(seeded.candidate_id, path.clone()), loop_options(2u32, 5000000000u64), seeded.cell, bin, token, .None)
             match outcome {
                 .Ok(()) => {}
                 .Err(message) => { std.test.fail_msg("loop failed: $message") }
             }
+            std.tasks.CancelSource.close(move source)
         }
-        std.tasks.CancelSource.close(move source)
         assert config_exists(seeded.cell, path.clone())
         std.sync.Shared.release_mutex_with(move seeded.cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
         std.sync.Shared.release_mutex_with(move log) { move v => { let _ = v } }
@@ -390,23 +392,23 @@ test "loop: quit keeps the row" {
 }
 
 test "loop: a spawn failure aborts without dropping" {
-    provide { std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         let dir = "/tmp/vmateb-loop-spawn".clone()
-        let seeded = seed(dir.clone(), "good_three.ovpn".clone())
+        let seeded = seed(dir.clone(), "good_three.ovpn".clone())?
         let path = std.path.join(dir.clone(), "good_three.ovpn")
         let bin = std.path.join(dir.clone(), "missing-openvpn")
         let log = std.sync.Shared.new_mutex<HostLog>(HostLog { statuses: Vec.new<str>(), notifies: Vec.new<str>(), plan: Vec.new<str>(), polls: 0u64 })
         let mirror = std.sync.Shared.share(log)
-        let source = std.tasks.CancelSource.new()
-        let token = std.tasks.CancelSource.token(source)
         provide { RecordingHost(move mirror) } {
+            let source = std.tasks.CancelSource.new()
+            let token = std.tasks.CancelSource.token(source)
             let outcome = run(move one_candidate(seeded.candidate_id, path.clone()), loop_options(2u32, 5000000000u64), seeded.cell, bin, token, .None)
             match outcome {
                 .Ok(()) => { std.test.fail_msg("spawn failure should abort") }
                 .Err(message) => { assert message.contains("failed to spawn OpenVPN binary") }
             }
+            std.tasks.CancelSource.close(move source)
         }
-        std.tasks.CancelSource.close(move source)
         assert config_exists(seeded.cell, path.clone())
         std.sync.Shared.release_mutex_with(move seeded.cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
         std.sync.Shared.release_mutex_with(move log) { move v => { let _ = v } }
@@ -414,16 +416,16 @@ test "loop: a spawn failure aborts without dropping" {
 }
 
 test "loop: a local failure aborts and preserves history" {
-    provide { std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         let dir = "/tmp/vmateb-loop-local".clone()
         let bin = write_fake_openvpn(dir.clone())
-        let seeded = seed(dir.clone(), "local_one.ovpn".clone())
+        let seeded = seed(dir.clone(), "local_one.ovpn".clone())?
         let path = std.path.join(dir.clone(), "local_one.ovpn")
         let log = std.sync.Shared.new_mutex<HostLog>(HostLog { statuses: Vec.new<str>(), notifies: Vec.new<str>(), plan: Vec.new<str>(), polls: 0u64 })
         let mirror = std.sync.Shared.share(log)
-        let source = std.tasks.CancelSource.new()
-        let token = std.tasks.CancelSource.token(source)
         provide { RecordingHost(move mirror) } {
+            let source = std.tasks.CancelSource.new()
+            let token = std.tasks.CancelSource.token(source)
             let outcome = run(move one_candidate(seeded.candidate_id, path.clone()), loop_options(2u32, 5000000000u64), seeded.cell, bin, token, .None)
             match outcome {
                 .Ok(()) => { std.test.fail_msg("local failure should abort") }
@@ -432,8 +434,8 @@ test "loop: a local failure aborts and preserves history" {
                     assert message.contains("relay history preserved")
                 }
             }
+            std.tasks.CancelSource.close(move source)
         }
-        std.tasks.CancelSource.close(move source)
         assert config_exists(seeded.cell, path.clone())
         std.sync.Shared.release_mutex_with(move seeded.cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
         std.sync.Shared.release_mutex_with(move log) { move v => { let _ = v } }
