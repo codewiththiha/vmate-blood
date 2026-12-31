@@ -11,9 +11,34 @@ namespace vmate_blood
 /// The process entry point: parse, dispatch, and map the outcome to an
 /// exit code. The live HTTP stack and the task pool are provided here;
 /// every other service falls back to its default layer.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    provide { std.tasks.PoolTasks, std.os.Libc, std.sys.ProcSys, http.Client.Live, http.DnsLookup, http.tls.Live, tls.Unaudited } {
-        let parsed = try std.cli.parse_self<vmate_blood.cli.args.Cli>()
+pub fn main() -> u8 needs {
+    std.sys.Clock,
+    std.sys.Dns,
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Net,
+    std.sys.Poll,
+    std.sys.Process,
+    std.sys.Random,
+    std.sys.Signals,
+    std.sys.Stdio,
+    std.sys.TlsRoots,
+} {
+    provide {
+        std.tasks.PoolTasks,
+        std.os.Libc,
+        std.sys.ProcSys,
+        std.sys.Signals.Live,
+        http.Client.Live,
+        http.DnsLookup,
+        http.tls.Live,
+        tls.Unaudited,
+        vmate_blood.core.ovpn.process.VpnTester.Live,
+        vmate_blood.core.scan.report.ScanProgress.Silent,
+        vmate_blood.core.system.killer.ProcessKiller.Real,
+        vmate_blood.core.system.killer.ProcessRegistry.Live,
+    } {
+        let parsed = try cli.parse_versioned<vmate_blood.cli.args.Cli>("vmate-cli", "1.2.4", std.os.args())
         match parsed {
             .Ok(cli) => dispatch(cli)
             .Err(usage) => {
@@ -115,7 +140,7 @@ fn base_cli(move command: vmate_blood.cli.args.Command) -> vmate_blood.cli.args.
 }
 
 test "dispatch: doctor runs and exits zero" {
-    provide { std.os.Libc, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks } {
+    provide { std.os.Libc, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, vmate_blood.core.ovpn.process.VpnTester.Live, vmate_blood.core.system.killer.ProcessRegistry.Live, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.scan.report.ScanProgress.Silent } {
         let code = dispatch(base_cli(.Doctor))
         assert code == 0u8
         assert captured().contains("Check")
@@ -123,7 +148,7 @@ test "dispatch: doctor runs and exits zero" {
 }
 
 test "dispatch: completions --print exits zero" {
-    provide { std.os.Libc, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks } {
+    provide { std.os.Libc, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, vmate_blood.core.ovpn.process.VpnTester.Live, vmate_blood.core.system.killer.ProcessRegistry.Live, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.scan.report.ScanProgress.Silent } {
         let args = vmate_blood.cli.args.CompletionsArgs { shell: "bash".clone(), print: true }
         let code = dispatch(base_cli(.Completions(args)))
         assert code == 0u8
@@ -132,7 +157,7 @@ test "dispatch: completions --print exits zero" {
 }
 
 test "dispatch: a command failure reports error and exits one" {
-    provide { std.os.Libc, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks } {
+    provide { std.os.Libc, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, vmate_blood.core.ovpn.process.VpnTester.Live, vmate_blood.core.system.killer.ProcessRegistry.Live, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.scan.report.ScanProgress.Silent } {
         let args = vmate_blood.cli.args.CompletionsArgs { shell: "powershell".clone(), print: true }
         let code = dispatch(base_cli(.Completions(args)))
         assert code == 1u8

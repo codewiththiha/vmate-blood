@@ -7,7 +7,7 @@
 /// seconds (bare numbers are seconds, like the Go original).
 namespace vmate_blood.cli.args
 
-/// The root command: global options plus one subcommand.
+/// OpenVPN config scanner, tester and connector.
 @derive(cli.Command)
 pub struct Cli {
     @cli.Command(count: true, short: "v", help: "Increase verbosity")
