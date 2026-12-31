@@ -1,0 +1,85 @@
+/// Per-candidate connect session helpers, mirroring `connect/session.rs`.
+///
+/// Kept out of `service.blood` so the orchestration reads as a thin driver.
+/// Everything here is pure: what a connected session's line or key press
+/// means, and what the session tells the user about it.
+namespace vmate_blood.core.connect.session
+
+/// Outcome of the indefinite (phase-2) monitoring of a *connected* session.
+@derive(Eq)
+pub enum Phase2Exit {
+    /// The user left the session.
+    Quit
+    /// The user asked for the next candidate.
+    Next
+    /// The user asked to reconnect the same candidate.
+    Reconnect
+    /// The tunnel died with the reason.
+    Crashed { reason: str }
+}
+
+/// What one output line means to a connected session.
+@derive(Eq)
+pub enum Phase2Action {
+    /// Keep monitoring.
+    Continue
+    /// The tunnel died with the reason.
+    Crashed { reason: str }
+    /// A local OpenVPN failure: the session cannot continue.
+    LocalFailure { reason: str }
+}
+
+/// What a user command means in a connected session.
+@derive(Eq)
+pub enum Phase2Command {
+    /// Keep monitoring.
+    Continue
+    /// The user asked for the next candidate.
+    Next
+    /// The user asked to reconnect the same candidate.
+    Reconnect
+    /// The user asked to quit.
+    Quit
+    /// The command only changes the host's own state.
+    HostOnly
+}
+
+/// The action an output line asks for in a connected session.
+///
+/// A local failure aborts the session; an error keyword or a restart pause
+/// ends the session with the reason.
+pub fn phase2_action(line: str) -> Phase2Action {
+    match vmate_blood.core.ovpn.process.feed_line(line) {
+        .Continue => .Continue
+        .Success => .Continue
+        .LocalError { reason } => .LocalFailure { reason: reason }
+        .Error { keyword } => .Crashed { reason: "connection error: $keyword".clone() }
+        .RestartPause => .Crashed { reason: "restart pause".clone() }
+    }
+}
+
+/// The action a user command asks for in a connected session.
+///
+/// Copying the path, toggling verbose output and the help screen belong to
+/// the host: the service always feeds it lines, so the toggle state survives
+/// crashes and reconnects.
+pub fn phase2_command(command: vmate_blood.core.connect.host.UserCommand) -> Phase2Command {
+    match command {
+        .Next => .Next
+        .Reconnect => .Reconnect
+        .Quit => .Quit
+        .CopyPath => .HostOnly
+        .ToggleVerbose => .HostOnly
+        .Help => .HostOnly
+    }
+}
+
+/// The reason a connected session reports when the process disappears.
+pub fn crashed_reason() -> str {
+    "openvpn exited unexpectedly".clone()
+}
+
+/// The key hints the session shows on the help command.
+pub fn help_text() -> str {
+    "[n] next  [r] reconnect  [c] copy  [v] verbose  [q] quit".clone()
+}

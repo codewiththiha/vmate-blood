@@ -1,0 +1,133 @@
+/// Tests for `core/connect/queue.blood`, mirroring the Rust unit tests in
+/// `connect/queue.rs`.
+///
+/// The queue pops in order, defers rather than drops a skipped candidate,
+/// promotes the deferred backlog once the pending queue runs dry, and keeps
+/// every candidate reachable.
+namespace vmate_blood.core.connect.queue
+
+/// `n` candidates with distinct ids and paths.
+fn candidates(n: i64) -> Vec<Candidate> {
+    let out = Vec.new<Candidate>()
+    let index = 1i64
+    while index <= n {
+        out.push(Candidate {
+            id: index
+            path: "/tmp/c$index.ovpn".clone()
+            country: "JP".clone()
+        })
+        index = index + 1i64
+    }
+    out
+}
+
+test "queue: pops in order" {
+    let queue = seeded(move candidates(3), 1u64)
+    let first = next_candidate(mut queue)
+    let second = next_candidate(mut queue)
+    let third = next_candidate(mut queue)
+    let fourth = next_candidate(mut queue)
+    assert first.is_some()
+    assert second.is_some()
+    assert third.is_some()
+    assert fourth.is_none()
+    let first_id = match first {
+        .Some(candidate) => candidate.id
+        .None => 0i64
+    }
+    let second_id = match second {
+        .Some(candidate) => candidate.id
+        .None => 0i64
+    }
+    let third_id = match third {
+        .Some(candidate) => candidate.id
+        .None => 0i64
+    }
+    assert first_id == 1i64
+    assert second_id == 2i64
+    assert third_id == 3i64
+}
+
+test "queue: skipping defers but keeps" {
+    let queue = seeded(move candidates(3), 2u64)
+    let first = next_candidate(mut queue)
+    assert len(queue) == 2u64
+    match first {
+        .Some(candidate) => skip(mut queue, candidate)
+        .None => {}
+    }
+    // Skipping defers, never removes: 2 pending + 1 deferred.
+    assert len(queue) == 3u64
+    let second = next_candidate(mut queue)
+    let third = next_candidate(mut queue)
+    let second_id = match second {
+        .Some(candidate) => candidate.id
+        .None => 0i64
+    }
+    let third_id = match third {
+        .Some(candidate) => candidate.id
+        .None => 0i64
+    }
+    assert second_id == 2i64
+    assert third_id == 3i64
+    // Pending exhausted -> refilled from deferred (shuffled).
+    let back = next_candidate(mut queue)
+    let back_id = match back {
+        .Some(candidate) => candidate.id
+        .None => 0i64
+    }
+    assert back_id == 1i64
+    assert next_candidate(mut queue).is_none()
+}
+
+test "queue: all candidates survive skips" {
+    let queue = seeded(move candidates(5), 3u64)
+    let seen = Vec.new<i64>()
+    let rounds = 0u64
+    loop {
+        match next_candidate(mut queue) {
+            .Some(candidate) => {
+                rounds = rounds + 1u64
+                assert rounds <= 30u64
+                // Skip every other round; they must all come back.
+                let fresh = !seen.contains(candidate.id)
+                if fresh {
+                    seen.push(candidate.id)
+                }
+                if fresh && rounds % 2u64 == 0u64 {
+                    skip(mut queue, candidate)
+                }
+            }
+            .None => { break }
+        }
+    }
+    assert seen.len() == 5u64
+}
+
+test "queue: an empty queue is empty" {
+    let queue = seeded(move Vec.new<Candidate>(), 4u64)
+    assert is_empty(queue)
+    assert len(queue) == 0u64
+    assert next_candidate(mut queue).is_none()
+}
+
+test "queue: the file name falls back to the country" {
+    let named = Candidate {
+        id: 1i64
+        path: "/tmp/c1.ovpn".clone()
+        country: "JP".clone()
+    }
+    assert file_name(named) == "c1.ovpn"
+    let bare = Candidate {
+        id: 2i64
+        path: "c2.ovpn".clone()
+        country: "KR".clone()
+    }
+    assert file_name(bare) == "c2.ovpn"
+    let root = Candidate {
+        id: 3i64
+        path: "/".clone()
+        country: "DE".clone()
+    }
+    assert file_name(root) == "DE"
+}

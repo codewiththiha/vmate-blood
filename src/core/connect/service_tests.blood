@@ -1,0 +1,126 @@
+/// Tests for `core/connect/service.blood` and `core/connect/session.blood`,
+/// mirroring the Rust unit tests in `connect/service/tests/budget.rs` and
+/// the decision logic of `connect/service.rs`.
+///
+/// The budget must drop a config after its allowed failures, a stable
+/// session must reset it, and the outcome table must keep a local failure
+/// apart from a per-config one.
+namespace vmate_blood.core.connect.service
+
+test "budget: drops after max failures" {
+    let budget = new_budget(2u32)
+    let first = on_failure(mut budget)
+    assert first == .Retry
+    let second = on_failure(mut budget)
+    assert second == .Drop
+}
+
+test "budget: retry count is configurable" {
+    let budget = new_budget(3u32)
+    let first = on_failure(mut budget)
+    assert first == .Retry
+    let second = on_failure(mut budget)
+    assert second == .Retry
+    let third = on_failure(mut budget)
+    assert third == .Drop
+}
+
+test "budget: a stable session resets the budget" {
+    let budget = new_budget(2u32)
+    let first = on_failure(mut budget)
+    assert first == .Retry
+    reset_budget(mut budget)
+    let after_reset = on_failure(mut budget)
+    assert after_reset == .Retry
+    let dropped = on_failure(mut budget)
+    assert dropped == .Drop
+}
+
+test "budget: a zero budget still allows one attempt" {
+    let budget = new_budget(0u32)
+    let first = on_failure(mut budget)
+    assert first == .Drop
+}
+
+test "attempt: a local failure aborts the session" {
+    let budget = new_budget(2u32)
+    let action = attempt_action(.LocalError { reason: "no tun".clone() }, mut budget)
+    assert action == .Abort
+}
+
+test "attempt: a cancelled session leaves quietly" {
+    let budget = new_budget(2u32)
+    let action = attempt_action(.Cancelled, mut budget)
+    assert action == .Quit
+}
+
+test "attempt: a manual skip defers the candidate" {
+    let budget = new_budget(2u32)
+    let action = attempt_action(.Next, mut budget)
+    assert action == .Skip
+}
+
+test "attempt: a handshake failure spends the budget" {
+    let budget = new_budget(2u32)
+    let first = attempt_action(.Exited, mut budget)
+    assert first == .Retry
+    let second = attempt_action(.TimedOut, mut budget)
+    assert second == .Drop
+}
+
+test "attempt: a crash after a stable session resets the budget" {
+    let budget = new_budget(2u32)
+    let first = attempt_action(.Exited, mut budget)
+    assert first == .Retry
+    let stable = crash_action(true, mut budget)
+    assert stable == .Retry
+    // The stable crash reset the budget, so the next crash is a retry too.
+    let again = crash_action(true, mut budget)
+    assert again == .Retry
+}
+
+test "attempt: a stable session never exhausts the budget" {
+    let budget = new_budget(2u32)
+    let first = crash_action(true, mut budget)
+    assert first == .Retry
+    let second = crash_action(true, mut budget)
+    assert second == .Retry
+    let third = crash_action(true, mut budget)
+    assert third == .Retry
+}
+
+test "attempt: a crash right after the handshake still counts" {
+    let budget = new_budget(2u32)
+    let first = attempt_action(.Exited, mut budget)
+    assert first == .Retry
+    let unstable = crash_action(false, mut budget)
+    assert unstable == .Drop
+}
+
+test "attempt: the failure reasons name the cause" {
+    assert failure_reason(.Error { keyword: "AUTH_FAILED".clone() }) == "connection error: AUTH_FAILED"
+    assert failure_reason(.RestartPause) == "restart pause"
+    assert failure_reason(.TimedOut) == "connection timed out"
+    assert failure_reason(.Exited) == "openvpn exited before connecting"
+}
+
+test "attempt: the messages name the country and the budget" {
+    let budget = new_budget(2u32)
+    assert attempt_message("JP".clone(), budget, .None) == "Connecting to JP"
+    on_failure(mut budget)
+    assert attempt_message("JP".clone(), budget, .None) == "Retrying JP (failure 1/2)"
+    assert attempt_message("JP".clone(), budget, .Some("boom".clone())) == "Retrying JP (failure 1/2): boom"
+    assert reconnect_message("JP".clone()) == "Reconnecting to JP"
+    assert connected_message("JP".clone()) == "Connected successfully to JP"
+    assert drop_message("a.ovpn".clone(), 2u32) == "removed a.ovpn from recent list after 2 failed attempt(s)"
+    assert retry_notice("boom".clone(), "JP".clone()) == "boom; retrying JP"
+    assert spawn_failure_notice("missing".clone()) == "failed to start openvpn: missing"
+    assert disconnect_notice() == "Disconnecting OpenVPN..."
+}
+
+test "options: the defaults match the original" {
+    let options = default_options()
+    assert retry_count(options) == 2u32
+    assert killall_enabled(options) == false
+    assert connect_timeout_ns(options) == 30000000000u64
+}

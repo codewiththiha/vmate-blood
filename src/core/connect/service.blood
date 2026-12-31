@@ -1,0 +1,235 @@
+/// The connect orchestration policy, mirroring `connect/service.rs`.
+///
+/// Rust runs the whole connect loop in one async function; the parts that
+/// decide anything — the retry budget, what a finished attempt means, and
+/// the messages the user sees — are pure, so this module keeps them pure and
+/// leaves the process spawning to `core/ovpn/process` and the terminal host
+/// to the GUI phase.
+///
+/// Retry/drop semantics: a failed attempt — a handshake failure or a crash
+/// after connecting — retries the same config up to `retry_count` failures,
+/// and the config is removed from history entirely once that budget is
+/// exhausted. A crash that follows a session stable for the stability grace
+/// is a real connection and resets the budget, so a config that stays up for
+/// a while isn't dropped for two long-session crashes; a crash right after
+/// the handshake still counts, so a connect-then-crash config can't loop
+/// forever. A manual skip only defers the config (the row stays in the
+/// database); a reconnect is penalty-free.
+namespace vmate_blood.core.connect.service
+
+/// Options for a connect session.
+pub struct ConnectOptions {
+    /// How long the handshake may take before it counts as a failure.
+    connect_timeout_ns: u64
+    /// A connected session that survives this long after the handshake is a
+    /// real connection: its crash resets the failure budget instead of
+    /// counting against it.
+    connect_stability_grace_ns: u64
+    /// How many failed attempts a config is allowed before it is dropped from
+    /// history (default 2).
+    retry_count: u32
+    /// Whether the global `killall -9 openvpn` sweep is enabled.
+    killall_enabled: bool
+}
+
+/// The default options: a 30 second handshake, a 30 second stability grace,
+/// two attempts per config, and no global sweep.
+pub fn default_options() -> ConnectOptions {
+    ConnectOptions {
+        connect_timeout_ns: 30000000000u64
+        connect_stability_grace_ns: 30000000000u64
+        retry_count: 2u32
+        killall_enabled: false
+    }
+}
+
+/// How long the handshake may take.
+pub fn connect_timeout_ns(options: ConnectOptions) -> u64 {
+    options.connect_timeout_ns
+}
+
+/// How long a connected session must last to count as stable.
+pub fn connect_stability_grace_ns(options: ConnectOptions) -> u64 {
+    options.connect_stability_grace_ns
+}
+
+/// How many failed attempts a config is allowed.
+pub fn retry_count(options: ConnectOptions) -> u32 {
+    options.retry_count
+}
+
+/// Whether the global `killall -9 openvpn` sweep is enabled.
+pub fn killall_enabled(options: ConnectOptions) -> bool {
+    options.killall_enabled
+}
+
+/// What a failed attempt should do with the same config.
+@derive(Eq)
+pub enum RetryDecision {
+    /// Retry the config once more.
+    Retry
+    /// Drop the config from history (budget exhausted).
+    Drop
+}
+
+/// Pure retry/drop budget: how many failed attempts a config is allowed
+/// before it is dropped from history.
+///
+/// Synchronous and process-free, so the retry policy is unit-testable
+/// without spawning OpenVPN.
+pub struct RetryBudget {
+    /// How many failed attempts are allowed before the config is dropped.
+    max: u32
+    /// How many failures the budget has seen since the last reset.
+    failures: u32
+}
+
+/// A budget that drops a config after `max` failed attempts.
+///
+/// A budget of zero still allows one attempt: the config is dropped after it
+/// fails, never before it is tried.
+pub fn new_budget(max: u32) -> RetryBudget {
+    let limit = if max < 1u32 { 1u32 } else { max }
+    RetryBudget { max: limit, failures: 0u32 }
+}
+
+/// Reset the counter after a session that proved stable.
+pub fn reset_budget(mut budget: RetryBudget) {
+    budget.failures = 0u32
+}
+
+/// Register one failed attempt and decide whether to retry or drop.
+pub fn on_failure(mut budget: RetryBudget) -> RetryDecision {
+    budget.failures = budget.failures + 1u32
+    if budget.failures >= budget.max {
+        .Drop
+    } else {
+        .Retry
+    }
+}
+
+/// How many failures the budget has seen since the last reset.
+pub fn failures(budget: RetryBudget) -> u32 {
+    budget.failures
+}
+
+/// What a finished attempt means for the session.
+@derive(Eq)
+pub enum AttemptAction {
+    /// The handshake succeeded: monitor the connected session.
+    Connected
+    /// Retry the same candidate.
+    Retry
+    /// Defer the candidate in-session and move to the next one.
+    Skip
+    /// Remove the candidate from history and move on.
+    Drop
+    /// Leave the session.
+    Quit
+    /// Abort the session: the failure is local, not per-config.
+    Abort
+}
+
+/// The action a handshake outcome asks for, spending the failure budget.
+///
+/// A local OpenVPN failure aborts the session rather than deleting configs
+/// from history. A cancelled session leaves quietly. A manual skip keeps the
+/// config in history and defers it in-session. A handshake failure spends the
+/// budget and is dropped once the budget is exhausted.
+pub fn attempt_action(
+    outcome: vmate_blood.core.ovpn.process.ConnectOutcome,
+    mut budget: RetryBudget,
+) -> AttemptAction {
+    match outcome {
+        .Connected => .Connected
+        .LocalError { reason } => .Abort
+        .Cancelled => .Quit
+        .Next => .Skip
+        .Error { keyword } => spend_budget(mut budget)
+        .RestartPause => spend_budget(mut budget)
+        .TimedOut => spend_budget(mut budget)
+        .Exited => spend_budget(mut budget)
+    }
+}
+
+/// The action a failed attempt asks for once the budget is spent.
+fn spend_budget(mut budget: RetryBudget) -> AttemptAction {
+    match on_failure(mut budget) {
+        .Retry => .Retry
+        .Drop => .Drop
+    }
+}
+
+/// The action a crash after connecting asks for.
+///
+/// A session that survived the stability grace is a real connection: its
+/// crash resets the budget so two long-session crashes (a network blip, an
+/// ISP drop) don't delete a working config from history. A crash right after
+/// the handshake is connect-then-crash flakiness and still counts — resetting
+/// there would retry it forever.
+pub fn crash_action(
+    stable: bool,
+    mut budget: RetryBudget,
+) -> AttemptAction {
+    if stable {
+        reset_budget(mut budget)
+    }
+    spend_budget(mut budget)
+}
+
+/// The display reason for an unsuccessful remote handshake.
+pub fn failure_reason(outcome: vmate_blood.core.ovpn.process.ConnectOutcome) -> str {
+    match outcome {
+        .Error { keyword } => "connection error: $keyword".clone()
+        .RestartPause => "restart pause".clone()
+        .TimedOut => "connection timed out".clone()
+        .Exited => "openvpn exited before connecting".clone()
+        .LocalError { reason } => "local OpenVPN failure: $reason; relay history preserved".clone()
+        .Connected => "connected".clone()
+        .Cancelled => "cancelled".clone()
+        .Next => "next".clone()
+    }
+}
+
+/// The status message shown while a candidate is being tried.
+pub fn attempt_message(country: str, budget: RetryBudget, last_reason: Option<str>) -> str {
+    let seen = failures(budget)
+    let max = budget.max
+    if seen == 0u32 {
+        return "Connecting to $country".clone()
+    }
+    match last_reason {
+        .Some(reason) => "Retrying $country (failure $seen/$max): $reason".clone()
+        .None => "Retrying $country (failure $seen/$max)".clone()
+    }
+}
+
+/// The status message shown while a candidate is being reconnected.
+pub fn reconnect_message(country: str) -> str {
+    "Reconnecting to $country".clone()
+}
+
+/// The status message shown once a candidate is connected.
+pub fn connected_message(country: str) -> str {
+    "Connected successfully to $country".clone()
+}
+
+/// The notice shown when a config is removed from history.
+pub fn drop_message(file_name: str, failures: u32) -> str {
+    "removed $file_name from recent list after $failures failed attempt(s)".clone()
+}
+
+/// The notice shown before a failed attempt is retried.
+pub fn retry_notice(reason: str, country: str) -> str {
+    "$reason; retrying $country".clone()
+}
+
+/// The notice shown when OpenVPN could not be started at all.
+pub fn spawn_failure_notice(error: str) -> str {
+    "failed to start openvpn: $error".clone()
+}
+
+/// The notice shown while the tunnel is torn down.
+pub fn disconnect_notice() -> str {
+    "Disconnecting OpenVPN...".clone()
+}

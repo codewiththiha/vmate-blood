@@ -1,0 +1,52 @@
+/// Tests for `core/connect/session.blood`, mirroring the decision logic of
+/// `connect/session.rs`.
+///
+/// A connected session keeps monitoring on ordinary output, ends with a
+/// reason on an error keyword or a restart pause, and maps the user's keys
+/// onto the session's exits.
+namespace vmate_blood.core.connect.session
+
+test "session: ordinary output keeps the session running" {
+    assert phase2_action("note".clone()) == .Continue
+}
+
+test "session: an error keyword crashes the session" {
+    let action = phase2_action("AUTH_FAILED".clone())
+    let matched = match action {
+        .Crashed { reason } => reason == "connection error: AUTH_FAILED"
+        _ => false
+    }
+    assert matched
+}
+
+test "session: a restart pause crashes the session" {
+    let action = phase2_action("Restart pause, 5 second(s)".clone())
+    let matched = match action {
+        .Crashed { reason } => reason == "restart pause"
+        _ => false
+    }
+    assert matched
+}
+
+test "session: a local failure stops the session" {
+    let action = phase2_action("Options error: bad".clone())
+    let matched = match action {
+        .LocalFailure { reason } => reason.contains("Options error")
+        _ => false
+    }
+    assert matched
+}
+
+test "session: the user keys map onto the exits" {
+    assert phase2_command(.Next) == .Next
+    assert phase2_command(.Reconnect) == .Reconnect
+    assert phase2_command(.Quit) == .Quit
+    assert phase2_command(.CopyPath) == .HostOnly
+    assert phase2_command(.ToggleVerbose) == .HostOnly
+    assert phase2_command(.Help) == .HostOnly
+}
+
+test "session: the texts match the original" {
+    assert crashed_reason() == "openvpn exited unexpectedly"
+    assert help_text() == "[n] next  [r] reconnect  [c] copy  [v] verbose  [q] quit"
+}

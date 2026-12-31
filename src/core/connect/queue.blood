@@ -1,0 +1,146 @@
+/// The connect candidate queue with defer-and-shuffle skip behaviour,
+/// mirroring `connect/queue.rs`.
+///
+/// Skipped candidates are *not* removed — they are pushed onto the deferred
+/// queue and, once the pending queue is exhausted, all deferred candidates are
+/// shuffled and promoted back. This delays re-trying a skipped config without
+/// dropping it from history.
+namespace vmate_blood.core.connect.queue
+
+/// A single candidate for the connect loop.
+pub struct Candidate {
+    /// The stored config id.
+    id: i64
+    /// The config path.
+    path: str
+    /// The country code.
+    country: str
+}
+
+/// The candidate for a stored config.
+pub fn candidate_of(config: vmate_blood.core.db.models.StoredConfig) -> Candidate {
+    Candidate {
+        id: config.id
+        path: config.path.clone()
+        country: config.country.clone()
+    }
+}
+
+/// The config's file name for display, falling back to the country when the
+/// path has no file-name component.
+pub fn file_name(candidate: Candidate) -> str {
+    let path = candidate.path.clone()
+    if path.is_empty() {
+        return candidate.country.clone()
+    }
+    let parent = std.path.parent(path.clone()) catch { _ => { return candidate.country.clone() } }
+    if parent.is_empty() {
+        return path
+    }
+    if parent == path {
+        return candidate.country.clone()
+    }
+    let prefix = parent.clone()
+    prefix.push("/")
+    if !path.starts_with(prefix.clone()) {
+        return candidate.country.clone()
+    }
+    path[prefix.len()..path.len()].clone()
+}
+
+/// A FIFO of pending candidates plus a deferred backlog.
+pub struct ConnectQueue {
+    /// The candidates still to try, oldest first.
+    pending: Vec<Candidate>
+    /// How far into `pending` the next candidate sits.
+    pending_at: u64
+    /// The candidates that were skipped and are waiting for a refill.
+    deferred: Vec<Candidate>
+    /// The shuffle source for the deferred backlog.
+    rng: std.rand.Rng
+}
+
+/// A queue over `candidates` with a random shuffle seed.
+pub fn new(move candidates: Vec<Candidate>) -> ConnectQueue needs { std.sys.Random } {
+    let seed = std.rand.below(18446744073709551615u64) catch { _ => 0u64 }
+    seeded(move candidates, seed)
+}
+
+/// A queue over `candidates` with a fixed shuffle seed.
+pub fn seeded(move candidates: Vec<Candidate>, seed: u64) -> ConnectQueue {
+    ConnectQueue {
+        pending: candidates
+        pending_at: 0u64
+        deferred: Vec.new<Candidate>()
+        rng: std.rand.seeded(seed)
+    }
+}
+
+/// A queue over stored configs.
+pub fn from_stored(configs: Vec<vmate_blood.core.db.models.StoredConfig>) -> ConnectQueue
+    needs { std.sys.Random } {
+    let candidates = Vec.new<Candidate>()
+    for config in configs {
+        candidates.push(candidate_of(config))
+    }
+    new(candidates)
+}
+
+/// How many candidates are still queued, pending and deferred together.
+pub fn len(queue: ConnectQueue) -> u64 {
+    (queue.pending.len() - queue.pending_at) + queue.deferred.len()
+}
+
+/// Whether the queue holds no candidates at all.
+pub fn is_empty(queue: ConnectQueue) -> bool {
+    len(queue) == 0u64
+}
+
+/// Pop the next candidate, refilling from the shuffled deferred backlog when
+/// the pending queue is exhausted.
+pub fn next_candidate(mut queue: ConnectQueue) -> Option<Candidate> {
+    if queue.pending_at >= queue.pending.len() {
+        refill_deferred(mut queue)
+    }
+    if queue.pending_at >= queue.pending.len() {
+        return .None
+    }
+    let candidate = queue.pending.get_cloned(queue.pending_at) ?? return .None
+    queue.pending_at = queue.pending_at + 1u64
+    if queue.pending_at >= queue.pending.len() {
+        queue.pending.clear()
+        queue.pending_at = 0u64
+    }
+    .Some(candidate)
+}
+
+/// Defer a candidate to the end of the session queue.
+pub fn skip(mut queue: ConnectQueue, move candidate: Candidate) {
+    queue.deferred.push(move candidate)
+}
+
+/// Promote the deferred backlog into the pending queue, shuffled.
+///
+/// The shuffle is what keeps a skipped config from being retried in the same
+/// order every round.
+fn refill_deferred(mut queue: ConnectQueue) {
+    let count = queue.deferred.len()
+    if count == 0u64 {
+        return
+    }
+    let items = queue.deferred.items.slice_mut(0, count)
+    std.rand.Rng.shuffle(mut queue.rng, mut items)
+    let moved = Vec.new<Candidate>()
+    let index = 0u64
+    while index < count {
+        let candidate = queue.deferred.get_cloned(index) ?? { break }
+        moved.push(candidate)
+        index = index + 1u64
+    }
+    queue.deferred.clear()
+    queue.pending.clear()
+    queue.pending_at = 0u64
+    for candidate in moved {
+        queue.pending.push(candidate.clone())
+    }
+}

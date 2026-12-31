@@ -1,0 +1,43 @@
+/// The UI surface the connect service drives, mirroring `connect/host.rs`.
+///
+/// Rust declares a `ConnectHost` trait here. Blood has no traits, and the
+/// interactive terminal host belongs to the GUI phase, so this module keeps
+/// only the part the core can already use: the commands a host can report.
+namespace vmate_blood.core.connect.host
+
+/// A user command produced by the interactive UI.
+@derive(Eq)
+pub enum UserCommand {
+    /// Move on to the next candidate.
+    Next
+    /// Reconnect the current candidate.
+    Reconnect
+    /// Copy the current config path to the clipboard.
+    CopyPath
+    /// Turn verbose OpenVPN output on or off.
+    ToggleVerbose
+    /// Show the help screen.
+    Help
+    /// Leave the session.
+    Quit
+}
+
+/// Whether the command ends the session.
+pub fn ends_session(command: UserCommand) -> bool {
+    match command {
+        .Quit => true
+        _ => false
+    }
+}
+
+/// The label the UI shows for a command.
+pub fn command_label(command: UserCommand) -> str {
+    match command {
+        .Next => "next".clone()
+        .Reconnect => "reconnect".clone()
+        .CopyPath => "copy path".clone()
+        .ToggleVerbose => "toggle verbose".clone()
+        .Help => "help".clone()
+        .Quit => "quit".clone()
+    }
+}

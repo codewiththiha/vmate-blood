@@ -1,0 +1,42 @@
+/// Connection state shared between the service and the UI, mirroring
+/// `connect/state.rs`.
+///
+/// The status is the only thing the UI host renders, so it carries the
+/// tunnel flag, the candidate being worked on, the transient message and the
+/// country filter the session runs under.
+namespace vmate_blood.core.connect.state
+
+/// The current state of the connect session, rendered by the UI host.
+pub struct ConnectionStatus {
+    /// Whether a tunnel is up.
+    connected: bool
+    /// The candidate the session is working on, if any.
+    candidate: Option<vmate_blood.core.connect.queue.Candidate>
+    /// The transient message shown with the status.
+    message: str
+    /// The country filter the session runs under.
+    filter: str
+}
+
+/// A status with no candidate and no message.
+pub fn empty_status(filter: str) -> ConnectionStatus {
+    ConnectionStatus {
+        connected: false
+        candidate: .None
+        message: "".clone()
+        filter: filter.clone()
+    }
+}
+
+/// Whether the status names a candidate.
+pub fn has_candidate(status: ConnectionStatus) -> bool {
+    status.candidate.is_some()
+}
+
+/// The candidate's file name, when the status names one.
+pub fn candidate_name(status: ConnectionStatus) -> Option<str> {
+    match status.candidate {
+        .Some(candidate) => .Some(vmate_blood.core.connect.queue.file_name(candidate))
+        .None => .None
+    }
+}
