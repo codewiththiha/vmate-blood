@@ -25,12 +25,25 @@ pub fn unknown_lookup() -> CountryLookup {
 /// existence), mirroring `builtin::is_builtin_path`.
 pub fn is_builtin_path(path: str) -> bool needs { std.sys.Env } {
     let dir = vmate_blood.core.paths.builtin_dir() catch { _ => { return false } }
-    if path.starts_with(dir) {
-        if path.len() == dir.len() {
+    is_builtin_path_in(path, dir)
+}
+
+/// Whether `path` lives under the builtin config dir `builtin` (by location,
+/// not by existence).
+///
+/// The builtin dir is passed in rather than read from the environment: the
+/// environment is not shareable, so a worker thread may not read it. The
+/// caller resolves the dir once and hands it down.
+pub fn is_builtin_path_in(path: str, builtin: str) -> bool {
+    if builtin.is_empty() {
+        return false
+    }
+    if path.starts_with(builtin) {
+        if path.len() == builtin.len() {
             return true
         }
         // Require a path boundary so `/x/builtin-other` is not builtin.
-        let b = path.byte(dir.len())
+        let b = path.byte(builtin.len())
         return b == 47u8 || b == 92u8
     }
     false
@@ -93,7 +106,29 @@ pub fn country_for_config(
     config_path: str,
 ) -> CountryLookup needs { std.sys.Env, std.sys.Dns, http.Client, std.sys.Clock, std.sys.Fs }
   fails { bsqlite.Error } {
-    if !is_builtin_path(config_path) {
+    country_for_config_in(mut locator, mut repo, config_path, builtin_dir_or_empty())?
+}
+
+/// The builtin config dir, or an empty string when it cannot be resolved.
+fn builtin_dir_or_empty() -> str needs { std.sys.Env } {
+    vmate_blood.core.paths.builtin_dir() catch { _ => { return "".clone() } }
+}
+
+/// Resolve `config_path` to a country and its provenance, with the builtin
+/// config dir supplied by the caller.
+///
+/// Divergence from the original (a Blood constraint, not a choice): the
+/// builtin dir is a parameter here, because the environment is not
+/// shareable and a scan worker may not read it. Every other step of the
+/// lookup is unchanged.
+pub fn country_for_config_in(
+    mut locator: GeoLocator,
+    mut repo: vmate_blood.core.db.repo.Repo,
+    config_path: str,
+    builtin: str,
+) -> CountryLookup needs { std.sys.Dns, http.Client, std.sys.Clock, std.sys.Fs }
+  fails { bsqlite.Error } {
+    if !is_builtin_path_in(config_path, builtin) {
         match country_from_filename(config_path) {
             .Some(code) => {
                 return CountryLookup { country: code.clone(), source: .FileName }

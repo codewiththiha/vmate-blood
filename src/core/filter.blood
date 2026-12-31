@@ -96,3 +96,16 @@ pub fn codes(filter: CountryFilter) -> Vec<str> {
     }
     out
 }
+
+/// A copy of `filter` with the same country codes.
+///
+/// The scan keeps its own copy in the state its workers share, so the filter
+/// stays usable while the workers run.
+pub fn copy(filter: CountryFilter) -> CountryFilter {
+    let list = codes(filter)
+    let out = new()
+    for code in list.view_of() {
+        add(mut out, code.clone()) catch { _ => { } }
+    }
+    out
+}

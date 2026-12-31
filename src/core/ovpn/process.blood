@@ -321,3 +321,169 @@ fn signal_and_reap(move handle: OpenVpnHandle, grace_ns: u64)
     let outcome = std.sys.IoChild.close_exit(move handle.child) catch { _ => { return } }
     let _ = outcome
 }
+
+/// How long one monitor read waits before the monitor looks at the clock,
+/// the cancellation token and the child again.
+///
+/// The read blocks until its slice ends, so a short slice keeps a cancelled
+/// probe responsive without spinning on the pipe.
+const MONITOR_SLICE_NS: u64 = 100000000u64
+
+/// Watch a test connection until success, an error keyword, a timeout or
+/// cancellation.
+///
+/// Mirrors the Rust `monitor_test`: the deadline bounds the whole watch, a
+/// local failure wins over the keyword monitor, and a closed stream ends the
+/// watch as `Exited`.
+pub fn monitor_test(
+    mut handle: OpenVpnHandle,
+    timeout_ns: u64,
+    cancel: std.tasks.CancelToken,
+) -> MonitorOutcome needs { std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    let deadline = std.sys.Clock.now() + timeout_ns
+    loop {
+        if std.tasks.CancelToken.is_cancelled(cancel) {
+            return .Cancelled
+        }
+        let now = std.sys.Clock.now()
+        if now >= deadline {
+            return .TimedOut
+        }
+        let remaining = deadline - now
+        let slice = if remaining > MONITOR_SLICE_NS { MONITOR_SLICE_NS } else { remaining }
+        let lines = read_lines(mut handle, slice)
+        for line in lines {
+            match test_outcome_of(line) {
+                .Some(outcome) => { return outcome }
+                .None => {}
+            }
+        }
+        if ensure_stopped(mut handle) {
+            return .Exited
+        }
+    }
+}
+
+/// Why a config test could not be completed at all.
+///
+/// A plain "no" is not an error: a config whose handshake failed is a normal
+/// scan result. These are the failures that abort a probe.
+pub enum TestError {
+    /// The config is not a usable OpenVPN config.
+    Invalid { message: str }
+    /// The OpenVPN binary could not be started.
+    Spawn { message: str }
+    /// OpenVPN reported a local failure.
+    Local { message: str }
+}
+
+/// The message for a test error.
+pub fn test_error_text(e: TestError) -> str {
+    match e {
+        .Invalid { message } => message.clone()
+        .Spawn { message } => message.clone()
+        .Local { message } => message.clone()
+    }
+}
+
+/// Run a full single-config test: validate, spawn, monitor and tear down.
+///
+/// Mirrors the Rust `test_openvpn_config`: the process group is always killed
+/// and reaped, and a local OpenVPN failure is an error rather than a plain
+/// "no".
+pub fn test_openvpn_config(
+    bin: str,
+    config_path: str,
+    timeout_ns: u64,
+    cancel: std.tasks.CancelToken,
+) -> Result<bool, TestError>
+    needs {
+        std.sys.Clock,
+        std.sys.Fs,
+        std.sys.Process,
+        std.tasks.Tasks,
+        vmate_blood.core.system.killer.ProcessKiller,
+        vmate_blood.core.system.killer.ProcessRegistry,
+    } {
+    vmate_blood.core.ovpn.policy.validate(config_path.clone(), true) catch { e => {
+        return .Err(.Invalid { message: vmate_blood.core.ovpn.policy.error_text(e) })
+    } }
+    let args = test_args(config_path.clone())
+    let spawned = spawn_openvpn(bin.clone(), args)
+    let handle = match spawned {
+        .Ok(child) => child
+        .Err(e) => { return .Err(.Spawn { message: spawn_error_text(e) }) }
+    }
+    let child_pid = pid(handle)
+    vmate_blood.core.system.killer.ProcessRegistry.register(child_pid)
+    let outcome = monitor_test(mut handle, timeout_ns, cancel)
+    kill_graceful(move handle)
+    vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
+    match outcome {
+        .LocalError { reason } => {
+            .Err(.Local { message: "local OpenVPN failure: $reason; relay history preserved".clone() })
+        }
+        .Success => .Ok(true)
+        _ => .Ok(false)
+    }
+}
+
+/// The OpenVPN binary the tester runs.
+const DEFAULT_OPENVPN_BIN: str = "openvpn"
+
+/// The tester state: the binary to run.
+struct VpnTesterState {
+    /// The OpenVPN binary to run.
+    bin: str
+}
+
+/// Abstraction over testing a single config.
+///
+/// Mirrors the Rust `VpnTester` trait: the production implementation runs the
+/// real OpenVPN binary, and a test substitutes a scripted layer, so the scan
+/// orchestration can be exercised without a network or a real tunnel.
+pub shareable service VpnTester default VpnTester.Live {
+    /// Probe `config_path`; `.Ok(true)` when the handshake succeeded.
+    ///
+    /// `cancel` ends the probe from the outside; a cancelled probe is not a
+    /// failure, it is a probe that did not finish.
+    fn probe(config_path: str, timeout_ns: u64, cancel: std.tasks.CancelToken) -> Result<bool, TestError>;
+    /// The OpenVPN binary the tester runs.
+    fn binary() -> str;
+    /// Set the OpenVPN binary the tester runs.
+    fn set_binary(bin: str);
+}
+
+/// The tester state cell, holding the default binary.
+fn new_tester_state() -> std.sync.Shared<std.sync.Mutex<VpnTesterState>> {
+    std.sync.Shared.new_mutex<VpnTesterState>(VpnTesterState { bin: DEFAULT_OPENVPN_BIN.clone() })
+}
+
+/// The tester that runs the real OpenVPN binary.
+///
+/// The binary lives in the layer state because a service cannot be built with
+/// arguments in Blood; the CLI sets it from the settings before scanning.
+pub layer VpnTester.Live: VpnTester
+    needs {
+        std.sys.Clock,
+        std.sys.Fs,
+        std.sys.Process,
+        std.tasks.Tasks,
+        vmate_blood.core.system.killer.ProcessKiller,
+        vmate_blood.core.system.killer.ProcessRegistry,
+    } {
+    let state: std.sync.Shared<std.sync.Mutex<VpnTesterState>> = new_tester_state()
+
+    fn probe(config_path: str, timeout_ns: u64, cancel: std.tasks.CancelToken) -> Result<bool, TestError> {
+        let bin = std.sync.Shared.with_mutex<VpnTesterState, str>(state, |mut s: VpnTesterState| { s.bin.clone() })
+        test_openvpn_config(bin, config_path, timeout_ns, cancel)
+    }
+
+    fn binary() -> str {
+        std.sync.Shared.with_mutex<VpnTesterState, str>(state, |mut s: VpnTesterState| { s.bin.clone() })
+    }
+
+    fn set_binary(bin: str) {
+        std.sync.Shared.with_mutex<VpnTesterState, ()>(state, |mut s: VpnTesterState| { s.bin = bin.clone() })
+    }
+}

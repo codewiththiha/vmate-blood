@@ -82,3 +82,53 @@ fn insert_sorted(list: Vec<ScanMatch>, item: ScanMatch) -> Vec<ScanMatch> {
     }
     next
 }
+
+/// A match for the config at `path` in `country`.
+pub fn new_match(path: str, country: vmate_blood.core.country.CountryCode) -> ScanMatch {
+    ScanMatch { path: path.clone(), country: country.clone() }
+}
+
+/// The path of a matched config.
+pub fn match_path(m: ScanMatch) -> str {
+    m.path.clone()
+}
+
+/// The country of a matched config, as text.
+pub fn match_country(m: ScanMatch) -> str {
+    vmate_blood.core.country.text(m.country.clone())
+}
+
+/// Receives progress updates from the scan service.
+///
+/// Implementations are shared between the worker tasks, so every method must
+/// be internally synchronized.
+pub shareable service ScanProgress default ScanProgress.Silent {
+    /// The number of configs the scan is about to test.
+    fn total(total: u64);
+    /// One config finished testing.
+    fn tested();
+    /// One config succeeded.
+    fn ok();
+    /// One config matched the country filter.
+    fn matched();
+    /// One config succeeded, with the country it resolved to.
+    fn success(path: str, country: str);
+    /// One config failed its test.
+    fn failed(path: str);
+    /// The scan finished.
+    fn finish();
+}
+
+/// A progress reporter that says nothing.
+///
+/// The default keeps the core free of stdio: the CLI layer supplies a
+/// reporter that draws a progress bar.
+pub layer ScanProgress.Silent: ScanProgress {
+    fn total(total: u64) { }
+    fn tested() { }
+    fn ok() { }
+    fn matched() { }
+    fn success(path: str, country: str) { }
+    fn failed(path: str) { }
+    fn finish() { }
+}

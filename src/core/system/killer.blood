@@ -39,7 +39,7 @@ struct KillerState {
 /// Owned per run — and per test — so concurrent sessions never interfere:
 /// each cleanup sweeps only the registry it was given, never another
 /// session's (or test's) live processes.
-pub service ProcessRegistry default ProcessRegistry.Live {
+pub shareable service ProcessRegistry default ProcessRegistry.Live {
     /// Record a spawned process pid so the cleanup guard can kill it on the
     /// way out. A pid of 0 (unknown) is ignored.
     fn register(pid: u32);
@@ -128,7 +128,7 @@ pub layer ProcessRegistry.Live: ProcessRegistry
 }
 
 /// Abstraction over the ways vmate kills processes.
-pub service ProcessKiller default ProcessKiller.Real {
+pub shareable service ProcessKiller default ProcessKiller.Real {
     /// SIGTERM the process group. Implementations send the real signal
     /// unless they are test fakes.
     fn kill_process_group(pid: u32) -> Result<(), str>;

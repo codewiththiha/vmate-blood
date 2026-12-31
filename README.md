@@ -13,7 +13,7 @@ AGENTS.md       Notes for coding agents working in this repo
 ## Toolchain
 
 - **Blood** v0.0.28: `curl -fsSL https://blood-lang.org/install.sh | sh` → `~/.blood/bin/blood`
-- **Blood Browser** 0.1.14 (headless browser for UI screenshots): `curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/main/install.sh | sh -s install` → `~/.local/bin/blood-browser`
+- **Blood Browser** 0.1.14 (headless browser for UI screenshots, GUI phase only — not used by the current CLI port/CI): `curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/main/install.sh | sh -s install` → `~/.local/bin/blood-browser`
 
 ## Commands
 
@@ -28,8 +28,8 @@ blood run         # run entry
 ## CI
 
 CI is remote-only and lives on the `gitlab-ci` branch (`.gitlab-ci.yml@codewiththiha/vmate-blood:gitlab-ci`).
-Jobs target the two project-assigned runners: `macos` (thiha-2.local, darwin/arm64) and `linux` (Manjaro, x86_64).
-Screenshots are captured headlessly with `blood-browser screenshot` on the runners and uploaded as artifacts.
+Jobs target the assigned `macos` runner only (thiha-2.local, darwin/arm64); the project `ci_config_path` reads the config from the `gitlab-ci` branch, so feature branches carry no `.gitlab-ci.yml` stub.
+There is no visual/screenshot job while the CLI port is in progress; headless UI screenshots are a later GUI-phase concern.
 
 ## Local development rules
 

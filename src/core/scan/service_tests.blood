@@ -1,0 +1,298 @@
+/// Tests for `vmate_blood.core.scan.service`: the scan probes configs
+/// concurrently, stores what it learned, and only shows the matches the
+/// country filter and the match limit allow.
+///
+/// The tester is a scripted double and the HTTP client is a stub, so no test
+/// spawns OpenVPN and no test touches the network: a config's country comes
+/// from its file name.
+namespace vmate_blood.core.scan.service
+
+/// A tester that answers from the config path instead of running OpenVPN.
+///
+/// A path whose name holds `fail` fails its handshake, a path whose name
+/// holds `boom` fails fatally, and every other path succeeds.
+pub layer ScriptedTester: vmate_blood.core.ovpn.process.VpnTester {
+    fn probe(
+        config_path: str,
+        timeout_ns: u64,
+        cancel: std.tasks.CancelToken,
+    ) -> Result<bool, vmate_blood.core.ovpn.process.TestError> {
+        if config_path.contains("boom") {
+            return .Err(.Local { message: "scripted fatal failure".clone() })
+        }
+        if config_path.contains("fail") {
+            return .Ok(false)
+        }
+        .Ok(true)
+    }
+
+    fn binary() -> str {
+        "scripted".clone()
+    }
+
+    fn set_binary(bin: str) {
+    }
+}
+
+/// A progress reporter that records its events, so a test can read them.
+///
+/// The log is a parameter, so the test owns the cell and reads it back after
+/// the scan is done.
+pub layer RecordingProgress(move log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): vmate_blood.core.scan.report.ScanProgress {
+    fn total(total: u64) {
+        std.sync.Shared.with_mutex<Vec<str>, ()>(log, |mut list: Vec<str>| {
+            list.push("total $total".clone())
+        })
+    }
+    fn tested() {
+        std.sync.Shared.with_mutex<Vec<str>, ()>(log, |mut list: Vec<str>| {
+            list.push("tested".clone())
+        })
+    }
+    fn ok() {
+        std.sync.Shared.with_mutex<Vec<str>, ()>(log, |mut list: Vec<str>| {
+            list.push("ok".clone())
+        })
+    }
+    fn matched() {
+        std.sync.Shared.with_mutex<Vec<str>, ()>(log, |mut list: Vec<str>| {
+            list.push("matched".clone())
+        })
+    }
+    fn success(path: str, country: str) {
+        std.sync.Shared.with_mutex<Vec<str>, ()>(log, |mut list: Vec<str>| {
+            list.push("success $path $country".clone())
+        })
+    }
+    fn failed(path: str) {
+        std.sync.Shared.with_mutex<Vec<str>, ()>(log, |mut list: Vec<str>| {
+            list.push("failed $path".clone())
+        })
+    }
+    fn finish() {
+        std.sync.Shared.with_mutex<Vec<str>, ()>(log, |mut list: Vec<str>| {
+            list.push("finish".clone())
+        })
+    }
+}
+
+/// A fixed environment for the scan tests.
+fn test_env() -> std.sys.EnvMap {
+    std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
+}
+
+/// The scan options the tests use.
+///
+/// Every test scans its own directory, so the configs of one test never leak
+/// into the next.
+fn options(
+    dir: str,
+    move filter: vmate_blood.core.filter.CountryFilter,
+    limit: u64,
+    no_save: bool,
+) -> vmate_blood.core.scan.report.ScanOptions {
+    vmate_blood.core.scan.report.ScanOptions {
+        dir: dir.clone()
+        limit: limit
+        timeout_ms: 15000u64
+        workers: 2u64
+        modify: false
+        backup: false
+        no_save: no_save
+        filter: filter
+    }
+}
+
+/// Write a config file into the scan directory.
+fn seed(dir: str, name: str) needs { std.sys.Fs, std.test.Asserts } {
+    std.sys.Fs.make_dir_all(dir.clone()) ?? std.test.fail_msg("make dir")
+    let body = "client\ndev tun\nremote vpn.example.com 1194\n"
+    std.sys.Fs.write(std.path.join(dir.clone(), name.clone()), std.bytes.of_str(body)) ?? std.test.fail_msg("seed")
+}
+
+/// A filter that only lets `code` through.
+fn filter_of(code: str) -> vmate_blood.core.filter.CountryFilter {
+    let filter = vmate_blood.core.filter.new()
+    vmate_blood.core.filter.add(mut filter, code.clone()) catch { _ => { } }
+    filter
+}
+
+/// The number of stored configs with a given status.
+fn stored(
+    cell: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
+    status: vmate_blood.core.db.models.ConfigStatus,
+) -> i64 needs { std.sys.Fs } {
+    std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, i64>(cell, |mut handle: vmate_blood.core.db.repo.Repo| {
+        vmate_blood.core.db.repo.count_configs(mut handle, status) catch { _ => { return 0i64 } }
+    })
+}
+
+test "scan: a failed probe is counted and stored" {
+    provide { std.os.Libc, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+        seed("/tmp/scan_fail", "jp_fail.ovpn")
+        let repo = vmate_blood.core.db.repo.open_memory()?
+        let cell = std.sync.Shared.new_mutex<vmate_blood.core.db.repo.Repo>(repo)
+        let locator = vmate_blood.core.geo.new_locator(.None)
+        let source = std.tasks.CancelSource.new()
+        let token = std.tasks.CancelSource.token(source)
+        let outcome = scan(options("/tmp/scan_fail".clone(), move vmate_blood.core.filter.new(), 5u64, false), cell, move locator, token)
+        std.tasks.CancelSource.close(move source)
+        match outcome {
+            .Ok(report) => {
+                assert report.scanned == 1u64
+                assert report.tested == 1u64
+                assert report.success == 0u64
+                assert report.matched == 0u64
+                assert report.saved_to_db
+            }
+            .Err(message) => { std.test.fail_msg("scan failed: $message") }
+        }
+        assert stored(cell, .Failed) == 1i64
+        assert stored(cell, .Success) == 0i64
+        std.sync.Shared.release_mutex_with(move cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
+    }
+}
+
+test "scan: successes are stored and matched" {
+    provide { std.os.Libc, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+        seed("/tmp/scan_ok", "jp_one.ovpn")
+        seed("/tmp/scan_ok", "jp_two.ovpn")
+        let repo = vmate_blood.core.db.repo.open_memory()?
+        let cell = std.sync.Shared.new_mutex<vmate_blood.core.db.repo.Repo>(repo)
+        let locator = vmate_blood.core.geo.new_locator(.None)
+        let source = std.tasks.CancelSource.new()
+        let token = std.tasks.CancelSource.token(source)
+        let outcome = scan(options("/tmp/scan_ok".clone(), move vmate_blood.core.filter.new(), 5u64, false), cell, move locator, token)
+        std.tasks.CancelSource.close(move source)
+        match outcome {
+            .Ok(report) => {
+                assert report.scanned == 2u64
+                assert report.tested == 2u64
+                assert report.success == 2u64
+                assert report.matched == 2u64
+                assert report.matched_configs.len() == 2u64
+            }
+            .Err(message) => { std.test.fail_msg("scan failed: $message") }
+        }
+        assert stored(cell, .Success) == 2i64
+        std.sync.Shared.release_mutex_with(move cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
+    }
+}
+
+test "scan: the filter limits the report but not the database" {
+    provide { std.os.Libc, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+        seed("/tmp/scan_filter", "jp_one.ovpn")
+        seed("/tmp/scan_filter", "kr_two.ovpn")
+        let repo = vmate_blood.core.db.repo.open_memory()?
+        let cell = std.sync.Shared.new_mutex<vmate_blood.core.db.repo.Repo>(repo)
+        let locator = vmate_blood.core.geo.new_locator(.None)
+        let source = std.tasks.CancelSource.new()
+        let token = std.tasks.CancelSource.token(source)
+        let outcome = scan(options("/tmp/scan_filter".clone(), move filter_of("JP"), 5u64, false), cell, move locator, token)
+        std.tasks.CancelSource.close(move source)
+        match outcome {
+            .Ok(report) => {
+                assert report.success == 2u64
+                assert report.matched == 1u64
+                assert report.filter == "JP"
+            }
+            .Err(message) => { std.test.fail_msg("scan failed: $message") }
+        }
+        assert stored(cell, .Success) == 2i64
+        std.sync.Shared.release_mutex_with(move cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
+    }
+}
+
+test "scan: the limit caps the matches" {
+    provide { std.os.Libc, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+        seed("/tmp/scan_limit", "jp_one.ovpn")
+        seed("/tmp/scan_limit", "jp_two.ovpn")
+        let repo = vmate_blood.core.db.repo.open_memory()?
+        let cell = std.sync.Shared.new_mutex<vmate_blood.core.db.repo.Repo>(repo)
+        let locator = vmate_blood.core.geo.new_locator(.None)
+        let source = std.tasks.CancelSource.new()
+        let token = std.tasks.CancelSource.token(source)
+        let outcome = scan(options("/tmp/scan_limit".clone(), move vmate_blood.core.filter.new(), 1u64, false), cell, move locator, token)
+        std.tasks.CancelSource.close(move source)
+        match outcome {
+            .Ok(report) => {
+                assert report.matched == 1u64
+                assert report.matched_configs.len() == 1u64
+            }
+            .Err(message) => { std.test.fail_msg("scan failed: $message") }
+        }
+        std.sync.Shared.release_mutex_with(move cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
+    }
+}
+
+test "scan: no_save keeps the database empty" {
+    provide { std.os.Libc, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+        seed("/tmp/scan_nosave", "jp_one.ovpn")
+        seed("/tmp/scan_nosave", "jp_fail.ovpn")
+        let repo = vmate_blood.core.db.repo.open_memory()?
+        let cell = std.sync.Shared.new_mutex<vmate_blood.core.db.repo.Repo>(repo)
+        let locator = vmate_blood.core.geo.new_locator(.None)
+        let source = std.tasks.CancelSource.new()
+        let token = std.tasks.CancelSource.token(source)
+        let outcome = scan(options("/tmp/scan_nosave".clone(), move vmate_blood.core.filter.new(), 5u64, true), cell, move locator, token)
+        std.tasks.CancelSource.close(move source)
+        match outcome {
+            .Ok(report) => {
+                assert !report.saved_to_db
+                assert report.success == 1u64
+            }
+            .Err(message) => { std.test.fail_msg("scan failed: $message") }
+        }
+        assert stored(cell, .Success) == 0i64
+        assert stored(cell, .Failed) == 0i64
+        std.sync.Shared.release_mutex_with(move cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
+    }
+}
+
+test "scan: a fatal tester error ends the scan" {
+    provide { std.os.Libc, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+        seed("/tmp/scan_fatal", "jp_boom.ovpn")
+        let repo = vmate_blood.core.db.repo.open_memory()?
+        let cell = std.sync.Shared.new_mutex<vmate_blood.core.db.repo.Repo>(repo)
+        let locator = vmate_blood.core.geo.new_locator(.None)
+        let source = std.tasks.CancelSource.new()
+        let token = std.tasks.CancelSource.token(source)
+        let outcome = scan(options("/tmp/scan_fatal".clone(), move vmate_blood.core.filter.new(), 5u64, false), cell, move locator, token)
+        std.tasks.CancelSource.close(move source)
+        match outcome {
+            .Ok(_) => { std.test.fail_msg("scan should have failed") }
+            .Err(text) => { assert text.contains("scripted fatal failure") }
+        }
+        std.sync.Shared.release_mutex_with(move cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
+    }
+}
+
+test "scan: progress reports every event" {
+    provide { std.os.Libc, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester } {
+        seed("/tmp/scan_progress", "jp_one.ovpn")
+        seed("/tmp/scan_progress", "jp_fail.ovpn")
+        let repo = vmate_blood.core.db.repo.open_memory()?
+        let log = std.sync.Shared.new_mutex<Vec<str>>(Vec.new<str>())
+        let mirror = std.sync.Shared.share(log)
+        provide { RecordingProgress(move mirror) } {
+            let cell = std.sync.Shared.new_mutex<vmate_blood.core.db.repo.Repo>(repo)
+            let locator = vmate_blood.core.geo.new_locator(.None)
+            let source = std.tasks.CancelSource.new()
+            let token = std.tasks.CancelSource.token(source)
+            let outcome = scan(options("/tmp/scan_progress".clone(), move vmate_blood.core.filter.new(), 5u64, false), cell, move locator, token)
+            std.tasks.CancelSource.close(move source)
+            match outcome {
+                .Ok(_) => {}
+                .Err(message) => { std.test.fail_msg("scan failed: $message") }
+            }
+            std.sync.Shared.release_mutex_with(move cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
+        }
+        let events = std.sync.Shared.with_mutex<Vec<str>, Vec<str>>(log, |mut list: Vec<str>| { list.view_of().to_vec() })
+        assert events.len() == 8u64
+        assert (events.get_cloned(0) ?? "none") == "total 2"
+        assert (events.get_cloned(7) ?? "none") == "finish"
+        assert events.contains("success /tmp/scan_progress/jp_one.ovpn JP")
+        assert events.contains("failed /tmp/scan_progress/jp_fail.ovpn")
+        std.sync.Shared.release_mutex_with(move log) { move v => { let _ = v } }
+    }
+}

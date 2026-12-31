@@ -1,0 +1,370 @@
+/// The scan service: concurrent testing with bounded workers, filtered match
+/// limiting and cancellation, mirroring `scan/service.rs`.
+///
+/// All configs may be tested, but only successful configs whose country
+/// matches the filter count toward the limit and appear in the final report.
+/// Unfiltered successes are still stored in the database: the filter limits
+/// what is *shown*, not what is *learned*.
+namespace vmate_blood.core.scan.service
+
+/// The running counts of a scan.
+struct Counts {
+    /// Configs whose probe finished.
+    tested: u64
+    /// Configs whose probe succeeded.
+    ok: u64
+    /// Configs that matched the country filter.
+    matched: u64
+}
+
+/// The state every scan worker shares.
+///
+/// The repository lives in its own cell, owned by the caller: the scan only
+/// borrows it, so the caller still has the database when the scan is done.
+struct ScanState {
+    /// The geo locator: the ipinfo token plus the per-session memo.
+    locator: vmate_blood.core.geo.GeoLocator
+    /// The country filter.
+    filter: vmate_blood.core.filter.CountryFilter
+    /// The running counts.
+    counts: Counts
+    /// The configs that matched the country filter.
+    matches: Vec<vmate_blood.core.scan.report.ScanMatch>
+    /// The first fatal error; empty when there was none.
+    fatal: str
+    /// Whether the scan stopped (the limit was reached, or a probe failed).
+    stopped: bool
+}
+
+/// The final counts and matches of a scan.
+struct ScanOutcome {
+    /// Configs whose probe finished.
+    tested: u64
+    /// Configs whose probe succeeded.
+    ok: u64
+    /// Configs that matched the country filter.
+    matched: u64
+    /// The configs that matched the country filter.
+    matches: Vec<vmate_blood.core.scan.report.ScanMatch>
+    /// The first fatal error; empty when there was none.
+    fatal: str
+}
+
+/// Run a scan over the configs in `options.dir`.
+///
+/// `repo` is the shared database the scan stores its results in; the caller
+/// owns it and closes it when the scan is done. `locator` resolves the
+/// country of a successful config, and `cancel` ends the scan from the
+/// outside (a Ctrl+C, say). The scan never cancels that token itself: the
+/// match limit and a fatal tester error stop the scan through the shared
+/// state.
+pub fn scan(
+    options: vmate_blood.core.scan.report.ScanOptions,
+    repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
+    move locator: vmate_blood.core.geo.GeoLocator,
+    cancel: std.tasks.CancelToken,
+) -> Result<vmate_blood.core.scan.report.ScanReport, str>
+    needs {
+        std.os.Libc,
+        std.sys.Clock,
+        std.sys.Dns,
+        std.sys.Env,
+        std.sys.Fs,
+        http.Client,
+        std.tasks.Tasks,
+        vmate_blood.core.ovpn.process.VpnTester,
+        vmate_blood.core.scan.report.ScanProgress,
+    } {
+    let paths = match prepare_paths(options) {
+        .Ok(found) => found
+        .Err(message) => { return .Err(message) }
+    }
+    let total = paths.len()
+    vmate_blood.core.scan.report.ScanProgress.total(total)
+
+    let builtin = builtin_dir_or_empty()
+    let workers = vmate_blood.core.scan.resources.workers(options.workers)
+    let limit = options.limit
+    let timeout_ns = options.timeout_ms * 1000000u64
+    let no_save = options.no_save
+
+    let state = ScanState {
+        locator: locator
+        filter: vmate_blood.core.filter.copy(options.filter)
+        counts: Counts { tested: 0u64, ok: 0u64, matched: 0u64 }
+        matches: Vec.new<vmate_blood.core.scan.report.ScanMatch>()
+        fatal: "".clone()
+        stopped: false
+    }
+    let cell = std.sync.Shared.new_mutex<ScanState>(state)
+
+    let _ = std.tasks.for_n_bounded(total, workers, |index: u64| -> u64 {
+        if std.tasks.CancelToken.is_cancelled(cancel) {
+            return 0u64
+        }
+        let path = paths.get_cloned(index) ?? { return 0u64 }
+        run_config(repo, cell, path, limit, timeout_ns, no_save, builtin, cancel)
+    })
+
+    let outcome = finish(cell)
+    vmate_blood.core.scan.report.ScanProgress.finish()
+    std.sync.Shared.release_mutex_with(move cell) { move v => { let _ = v } }
+    if !outcome.fatal.is_empty() {
+        return .Err(outcome.fatal.clone())
+    }
+    .Ok(vmate_blood.core.scan.report.finish_report(
+        options,
+        total,
+        outcome.tested,
+        outcome.ok,
+        outcome.matches,
+    ))
+}
+
+/// Probe one config and record what it found.
+///
+/// Returns the worker status: 0 skipped, 1 failed, 2 succeeded, 3 fatal.
+fn run_config(
+    repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
+    cell: std.sync.Shared<std.sync.Mutex<ScanState>>,
+    path: str,
+    limit: u64,
+    timeout_ns: u64,
+    no_save: bool,
+    builtin: str,
+    cancel: std.tasks.CancelToken,
+) -> u64 needs {
+    std.sys.Clock,
+    std.sys.Dns,
+    std.sys.Fs,
+    http.Client,
+    std.tasks.Tasks,
+    vmate_blood.core.ovpn.process.VpnTester,
+    vmate_blood.core.scan.report.ScanProgress,
+} {
+    if is_stopped(cell) {
+        return 0u64
+    }
+    let outcome = vmate_blood.core.ovpn.process.VpnTester.probe(path.clone(), timeout_ns, cancel)
+    match outcome {
+        .Err(e) => {
+            record_fatal(cell, vmate_blood.core.ovpn.process.test_error_text(e))
+            3u64
+        }
+        .Ok(false) => {
+            count_tested(cell)
+            vmate_blood.core.scan.report.ScanProgress.tested()
+            vmate_blood.core.scan.report.ScanProgress.failed(path.clone())
+            if !no_save {
+                record_failure(repo, path.clone())
+            }
+            1u64
+        }
+        .Ok(true) => {
+            count_tested(cell)
+            count_ok(cell)
+            vmate_blood.core.scan.report.ScanProgress.tested()
+            vmate_blood.core.scan.report.ScanProgress.ok()
+            let lookup = lookup_country(repo, cell, path.clone(), builtin.clone())
+            let country = vmate_blood.core.country.text(lookup.country.clone())
+            if !no_save {
+                let source = vmate_blood.core.db.models.source_text(lookup.source.clone())
+                record_success(repo, path.clone(), country.clone(), source)
+            }
+            vmate_blood.core.scan.report.ScanProgress.success(path.clone(), country.clone())
+            let hit = add_match(cell, path.clone(), lookup.country.clone(), limit)
+            if hit {
+                vmate_blood.core.scan.report.ScanProgress.matched()
+                if match_count(cell) >= limit {
+                    stop(cell)
+                }
+            }
+            2u64
+        }
+    }
+}
+
+/// The configs to scan: every `.ovpn` file under the scan directory.
+///
+/// The directory is canonicalized first, every config is validated against
+/// the supervised-process policy, and the optional cipher repair runs with a
+/// `.bak` backup. A repair that fails is a warning, not a failed scan: the
+/// config is still worth probing.
+fn prepare_paths(options: vmate_blood.core.scan.report.ScanOptions) -> Result<Vec<str>, str>
+    needs { std.sys.Env, std.sys.Fs } {
+    let dir = vmate_blood.core.paths.canonicalize_dir(options.dir) catch { e => {
+        return .Err(std.text.join(["scan ".clone(), vmate_blood.core.paths.error_text(e)], ""))
+    } }
+    let paths = vmate_blood.core.ovpn.process.discover_configs(dir)
+    for path in paths.view_of() {
+        vmate_blood.core.ovpn.policy.validate(path.clone(), true) catch { e => {
+            return .Err(vmate_blood.core.ovpn.policy.error_text(e))
+        } }
+    }
+    if options.modify {
+        for path in paths.view_of() {
+            if options.backup {
+                let _ = std.sys.Fs.copy_file(path.clone(), backup_path(path.clone())) catch { _ => { 0u64 } }
+            }
+            let _ = vmate_blood.core.ovpn.cipher.modify_config_cipher(path.clone()) catch { _ => {
+                .NoChangeNeeded
+            } }
+        }
+    }
+    .Ok(paths)
+}
+
+/// The backup path of a config: the config path with `.bak` appended.
+fn backup_path(path: str) -> str {
+    let out = path.clone()
+    out.push(".bak")
+    out
+}
+
+/// The builtin config dir, or an empty string when it cannot be resolved.
+///
+/// The dir is resolved once, on the thread that may read the environment, and
+/// handed to the workers: the environment is not shareable.
+fn builtin_dir_or_empty() -> str needs { std.sys.Env } {
+    vmate_blood.core.paths.builtin_dir() catch { _ => { return "".clone() } }
+}
+
+/// Whether the scan stopped: the limit was reached, or a probe failed.
+fn is_stopped(cell: std.sync.Shared<std.sync.Mutex<ScanState>>) -> bool {
+    std.sync.Shared.with_mutex<ScanState, bool>(cell, |mut st: ScanState| { st.stopped })
+}
+
+/// Record the first fatal error and stop the scan.
+fn record_fatal(cell: std.sync.Shared<std.sync.Mutex<ScanState>>, message: str) {
+    std.sync.Shared.with_mutex<ScanState, ()>(cell, |mut st: ScanState| {
+        if st.fatal.is_empty() {
+            st.fatal = message.clone()
+        }
+        st.stopped = true
+    })
+}
+
+/// Stop the scan: no further config is started.
+fn stop(cell: std.sync.Shared<std.sync.Mutex<ScanState>>) {
+    std.sync.Shared.with_mutex<ScanState, ()>(cell, |mut st: ScanState| {
+        st.stopped = true
+    })
+}
+
+/// Add one to the number of configs that finished testing.
+fn count_tested(cell: std.sync.Shared<std.sync.Mutex<ScanState>>) {
+    std.sync.Shared.with_mutex<ScanState, ()>(cell, |mut st: ScanState| {
+        st.counts.tested = st.counts.tested + 1u64
+    })
+}
+
+/// Add one to the number of configs that succeeded.
+fn count_ok(cell: std.sync.Shared<std.sync.Mutex<ScanState>>) {
+    std.sync.Shared.with_mutex<ScanState, ()>(cell, |mut st: ScanState| {
+        st.counts.ok = st.counts.ok + 1u64
+    })
+}
+
+/// The number of configs that matched the country filter.
+fn match_count(cell: std.sync.Shared<std.sync.Mutex<ScanState>>) -> u64 {
+    std.sync.Shared.with_mutex<ScanState, u64>(cell, |mut st: ScanState| { st.counts.matched })
+}
+
+/// Resolve the country of a successful config.
+///
+/// A lookup that fails degrades to `UNKNOWN`: the country is a nicety, the
+/// probe result is not.
+fn lookup_country(
+    repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
+    cell: std.sync.Shared<std.sync.Mutex<ScanState>>,
+    path: str,
+    builtin: str,
+) -> vmate_blood.core.geo.CountryLookup needs { std.sys.Clock, std.sys.Dns, std.sys.Fs, http.Client } {
+    std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, vmate_blood.core.geo.CountryLookup>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
+        std.sync.Shared.with_mutex<ScanState, vmate_blood.core.geo.CountryLookup>(cell, |mut st: ScanState| {
+            vmate_blood.core.geo.country_for_config_in(mut st.locator, mut handle, path, builtin) catch { _ => {
+                return vmate_blood.core.geo.unknown_lookup()
+            } }
+        })
+    })
+}
+
+/// Store a failed probe in the database.
+fn record_failure(repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>, path: str)
+    needs { std.sys.Fs } {
+    std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, ()>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
+        vmate_blood.core.db.repo.record_failure(mut handle, path.clone(), "connection test failed".clone()) catch { _ => {
+            return
+        } }
+    })
+}
+
+/// Store a successful probe in the database.
+///
+/// The digest falls back to the hash of the path when the file cannot be
+/// read, exactly as the original does, so a config that vanished mid-scan
+/// still leaves a trace.
+fn record_success(
+    repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
+    path: str,
+    country: str,
+    source: str,
+) needs { std.sys.Fs } {
+    let sha = vmate_blood.core.hash.sha256_file(path.clone()) catch { _ => {
+        vmate_blood.core.hash.sha256_str(path.clone())
+    } }
+    let remote = remote_host(path.clone())
+    std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, ()>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
+        let _ = vmate_blood.core.db.repo.record_success(
+            mut handle,
+            path.clone(),
+            sha.clone(),
+            remote,
+            country.clone(),
+            source.clone(),
+        ) catch { _ => { return } }
+    })
+}
+
+/// The remote host of the config at `path`, when it has one.
+fn remote_host(path: str) -> Option<str> needs { std.sys.Fs } {
+    let host = vmate_blood.core.ovpn.parser.parse_remote_host(path) catch { _ => { return .None } }
+    .Some(host)
+}
+
+/// Add a matched config when the filter allows it and the limit has room.
+///
+/// Returns whether the config was added: a config that does not match the
+/// filter is still learned (it was stored), it is only not shown.
+fn add_match(
+    cell: std.sync.Shared<std.sync.Mutex<ScanState>>,
+    path: str,
+    country: vmate_blood.core.country.CountryCode,
+    limit: u64,
+) -> bool {
+    std.sync.Shared.with_mutex<ScanState, bool>(cell, |mut st: ScanState| {
+        let text = vmate_blood.core.country.text(country.clone())
+        if !vmate_blood.core.filter.matches(st.filter, text) {
+            return false
+        }
+        if st.matches.len() >= limit {
+            return false
+        }
+        st.matches.push(vmate_blood.core.scan.report.new_match(path.clone(), country.clone()))
+        st.counts.matched = st.counts.matched + 1u64
+        true
+    })
+}
+
+/// The final counts, matches and first fatal error of the scan.
+fn finish(cell: std.sync.Shared<std.sync.Mutex<ScanState>>) -> ScanOutcome {
+    std.sync.Shared.with_mutex<ScanState, ScanOutcome>(cell, |mut st: ScanState| {
+        ScanOutcome {
+            tested: st.counts.tested
+            ok: st.counts.ok
+            matched: st.counts.matched
+            matches: st.matches.view_of().to_vec()
+            fatal: st.fatal.clone()
+        }
+    })
+}

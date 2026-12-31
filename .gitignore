@@ -10,3 +10,5 @@
 .ci-tmp/
 screenshots/
 /bin/
+
+__pycache__/
