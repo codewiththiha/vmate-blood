@@ -111,3 +111,66 @@ test "process: connect exit on closed stream" {
     }
     assert matched
 }
+
+test "process: a spawned child reports its output" {
+    provide { std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Live, vmate_blood.core.system.killer.ProcessKiller.Real } {
+        let args = Vec.new<str>()
+        args.push("-c".clone())
+        args.push("echo 'Initialization Sequence Completed'".clone())
+        let handle = spawn_openvpn("sh", args)?
+        let lines = read_lines(mut handle, 3000000000u64)
+        let text = std.text.join(lines, "\n")
+        assert text.contains("Initialization Sequence Completed")
+        let verdict = feed_line(text)
+        let matched = match verdict {
+            .Success => true
+            _ => false
+        }
+        assert matched
+        kill_now(move handle)
+    }
+}
+
+test "process: a handshake failure is recognised" {
+    provide { std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Live, vmate_blood.core.system.killer.ProcessKiller.Real } {
+        let args = Vec.new<str>()
+        args.push("-c".clone())
+        args.push("echo AUTH_FAILED".clone())
+        let handle = spawn_openvpn("sh", args)?
+        let lines = read_lines(mut handle, 3000000000u64)
+        let text = std.text.join(lines, "\n")
+        let verdict = feed_line(text)
+        let matched = match verdict {
+            .Error { keyword } => keyword == "AUTH_FAILED"
+            _ => false
+        }
+        assert matched
+        kill_now(move handle)
+    }
+}
+
+test "process: a running child is killed" {
+    provide { std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Live, vmate_blood.core.system.killer.ProcessKiller.Real } {
+        let args = Vec.new<str>()
+        args.push("-c".clone())
+        args.push("sleep 30".clone())
+        let handle = spawn_openvpn("sh", args)?
+        let child_pid = pid(handle)
+        assert child_pid > 0u32
+        kill_now(move handle)
+    }
+}
+
+test "process: a missing binary is reported" {
+    provide { std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Live, vmate_blood.core.system.killer.ProcessKiller.Real } {
+        let outcome = spawn_openvpn("vmate-no-such-binary", Vec.new<str>())
+        let matched = match outcome {
+            .Err(e) => spawn_error_text(e).contains("failed to spawn OpenVPN binary")
+            .Ok(handle) => {
+                kill_now(move handle)
+                false
+            }
+        }
+        assert matched
+    }
+}

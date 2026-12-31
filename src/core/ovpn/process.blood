@@ -179,3 +179,145 @@ pub fn connect_outcome_with_user(
         .None => .Some(.Exited)
     }
 }
+
+/// A running OpenVPN process with a merged, line-delimited output stream.
+///
+/// The child leads its own process group, so a kill reaches every process it
+/// started, and its stdout and stderr are merged into one pipe the way the
+/// original merged them into one channel.
+pub struct OpenVpnHandle {
+    /// The running child.
+    child: std.sys.IoChild
+    /// The child's pid, or 0 when the host would not say.
+    pid: u32
+    /// Output read so far but not yet split into lines.
+    buffer: std.bytes.Bytes
+    /// The trailing partial line carried into the next read.
+    pending: str
+}
+
+/// Why OpenVPN could not be started.
+pub enum SpawnError {
+    /// The binary could not be started; carries the reason.
+    Failed { message: str }
+}
+
+/// The message for a spawn failure.
+pub fn spawn_error_text(e: SpawnError) -> str {
+    match e {
+        .Failed { message } => message.clone()
+    }
+}
+
+/// Start `bin` with `args`, capturing its merged output.
+///
+/// A failure names the binary, the way the original did: a missing OpenVPN
+/// is a setup problem the user must see, not a silent no-op.
+pub fn spawn_openvpn(bin: str, args: Vec<str>) -> Result<OpenVpnHandle, SpawnError>
+    needs { std.sys.Process } {
+    let cmd = std.sys.command(bin.clone())
+    for arg in args {
+        cmd.args.push(arg.clone())
+    }
+    cmd.stdout = std.sys.Stream.Capture
+    cmd.stderr = std.sys.Stream.MergeStdout
+    let options = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null
+        stdout: std.sys.Stream.Capture
+        stderr: std.sys.Stream.MergeStdout
+        own_group: true
+        reset_sigpipe: false
+        detached: false
+    }
+    let outcome = try std.sys.spawn_io(cmd, options)
+    match outcome {
+        .Ok(child) => {
+            let pid = std.sys.IoChild.pid(child)
+            .Ok(OpenVpnHandle {
+                child: child
+                pid: pid
+                buffer: std.bytes.Bytes.new()
+                pending: "".clone()
+            })
+        }
+        .Err(e) => .Err(.Failed { message: "failed to spawn OpenVPN binary: $bin: $e".clone() })
+    }
+}
+
+/// The child's pid.
+pub fn pid(handle: OpenVpnHandle) -> u32 {
+    handle.pid
+}
+
+/// Read whatever output is ready within `timeout_ns` and return the complete
+/// lines.
+///
+/// The trailing partial line waits for the next read, so a line split across
+/// two reads is still delivered whole.
+pub fn read_lines(mut handle: OpenVpnHandle, timeout_ns: u64) -> Vec<str> {
+    let read = std.sys.IoChild.read_stdout_within(mut handle.child, mut handle.buffer, timeout_ns) catch { _ => { return Vec.new<str>() } }
+    if read == 0u64 {
+        return Vec.new<str>()
+    }
+    let fresh = handle.buffer.to_str() catch { _ => { return Vec.new<str>() } }
+    handle.buffer.clear()
+    let text = std.text.join([handle.pending.clone(), fresh.clone()], "")
+    let parts = text.split("\n")
+    let count = parts.len()
+    let out = Vec.new<str>()
+    let index = 0u64
+    while index + 1u64 < count {
+        let line = parts.get_cloned(index) ?? { break }
+        out.push(line)
+        index = index + 1u64
+    }
+    handle.pending = parts.get_cloned(count - 1u64) ?? "".clone()
+    text = "".clone()
+    out
+}
+
+/// Whether the process has already stopped.
+pub fn ensure_stopped(mut handle: OpenVpnHandle) -> bool needs { std.sys.Process } {
+    let outcome = std.sys.IoChild.try_wait(mut handle.child) catch { _ => { return true } }
+    match outcome {
+        .Some(_) => true
+        .None => false
+    }
+}
+
+/// Stop the process tree gracefully: SIGTERM the group, wait up to the
+/// default grace period, then SIGKILL stragglers, and reap the child.
+pub fn kill_graceful(move handle: OpenVpnHandle)
+    needs {
+        vmate_blood.core.system.killer.ProcessKiller,
+        std.sys.Clock,
+        std.sys.Process,
+    } {
+    signal_and_reap(move handle, vmate_blood.core.system.killer.KILL_GRACE_NS)
+}
+
+/// Stop the process tree without waiting out the full grace period.
+///
+/// Used when the user asked to move on — `n` (next config) or Ctrl+C — where
+/// waiting on a process they just abandoned reads as a frozen UI.
+pub fn kill_now(move handle: OpenVpnHandle)
+    needs {
+        vmate_blood.core.system.killer.ProcessKiller,
+        std.sys.Clock,
+        std.sys.Process,
+    } {
+    signal_and_reap(move handle, vmate_blood.core.system.killer.SWITCH_GRACE_NS)
+}
+
+/// Signal the child's process group and reap it.
+fn signal_and_reap(move handle: OpenVpnHandle, grace_ns: u64)
+    needs {
+        vmate_blood.core.system.killer.ProcessKiller,
+        std.sys.Clock,
+        std.sys.Process,
+    } {
+    let child_pid = handle.pid
+    vmate_blood.core.system.killer.kill_process_tree_with_grace(child_pid, grace_ns)
+    let outcome = std.sys.IoChild.close_exit(move handle.child) catch { _ => { return } }
+    let _ = outcome
+}
