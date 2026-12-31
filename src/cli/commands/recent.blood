@@ -1,7 +1,7 @@
 /// `vmate-cli recent`: show previously successful configs.
 ///
-/// The interactive TUI belongs to the GUI phase, so every path here is
-/// the plain one: a `--copy-first` shortcut, otherwise an ASCII table
+/// On a terminal (and without `--no-tui`) the interactive list runs;
+/// otherwise a `--copy-first` shortcut or the plain ASCII table
 /// (Country / Path / Last Success / Successes), then the optional export
 /// of everything matching the filter. Built-in configs show under their
 /// display name; other paths are OSC 8 hyperlinks on a terminal, exactly
@@ -60,7 +60,7 @@ pub fn table_text(entries: Vec<vmate_blood.core.db.models.StoredConfig>) -> str 
 }
 
 /// Run the recent command: copy-first, the plain table, then the export.
-pub fn run(settings: vmate_blood.cli.settings.Settings, args: vmate_blood.cli.args.RecentArgs) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } {
+pub fn run(settings: vmate_blood.cli.settings.Settings, args: vmate_blood.cli.args.RecentArgs) -> Result<(), str> needs { std.os.ExitCleanup, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, terminal.HostSys, terminal.TermWakeCtlSys } {
     let repo = match vmate_blood.cli.db.open_db(settings.db_path.clone()) {
         .Ok(found) => found
         .Err(message) => { return .Err(message) }
@@ -100,7 +100,11 @@ pub fn run(settings: vmate_blood.cli.settings.Settings, args: vmate_blood.cli.ar
         vmate_blood.core.db.repo.close(move repo)
         return .Ok(())
     }
-    vmate_blood.cli.print.out(table_text(entries))
+    if !args.no_tui && vmate_blood.cli.ui.term.stdout_tty() {
+        vmate_blood.cli.ui.recent.run(entries)
+    } else {
+        vmate_blood.cli.print.out(table_text(entries))
+    }
     match args.export {
         .Some(dir) => {
             let dest = match try vmate_blood.core.paths.expand(dir) {

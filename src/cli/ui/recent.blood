@@ -1,0 +1,400 @@
+/// Interactive recent-configs list: the Rust `ui::recent` screen.
+///
+/// A filterable, mouse-aware list over the stored successful configs:
+/// arrows/`j`/`k` move, Enter/`c`/click copies the selected path via
+/// OSC 52, `/` opens inline filtering, `q`/Escape/Ctrl+C quits. The
+/// model and update rules are pure apart from the clipboard call, so
+/// headless tests drive them directly; `run` wires the model into
+/// `tui.run` on a real terminal.
+namespace vmate_blood.cli.ui.recent
+
+/// The footnote hint row, exactly as the Rust screen draws it.
+pub fn hint_text() -> str {
+    "Enter/click: copy path | c: copy | /: filter | up/down: move | q: quit".clone()
+}
+
+/// The whole list state: entries, the filtered view, and the status line.
+pub struct RecentModel {
+    entries: Vec<vmate_blood.core.db.models.StoredConfig>
+    visible: Vec<u64>
+    selected: u64
+    offset: u64
+    filter: str
+    filter_input: bool
+    status: str
+    status_ok: bool
+}
+
+/// ASCII-lowercase `s` for filter matching (paths and codes are ASCII here).
+fn ascii_lower(s: str) -> str {
+    let out = Vec.new<u8>()
+    for b in std.bytes.of_str(s).view_of() {
+        if b >= 65u8 && b <= 90u8 {
+            out.push(b + 32u8)
+        } else {
+            out.push(b)
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Whether `entry` matches the (already lowercased, non-empty) needle.
+fn matches(entry: vmate_blood.core.db.models.StoredConfig, needle: str) -> bool {
+    std.text.contains(ascii_lower(entry.path.clone()), needle) || std.text.contains(ascii_lower(entry.country.clone()), needle)
+}
+
+/// Rebuild `visible` from the filter and reset the selection to the first row.
+fn rebuild(mut m: RecentModel) {
+    let out = Vec.new<u64>()
+    if m.filter.is_empty() {
+        let index = 0u64
+        while index < m.entries.len() {
+            out.push(index)
+            index = index + 1u64
+        }
+    } else {
+        let needle = ascii_lower(m.filter.clone())
+        let index = 0u64
+        while index < m.entries.len() {
+            match m.entries.get_cloned(index) {
+                .Some(entry) => {
+                    if matches(entry, needle.clone()) {
+                        out.push(index)
+                    }
+                }
+                .None => { }
+            }
+            index = index + 1u64
+        }
+    }
+    m.visible = out
+    m.selected = 0u64
+    m.offset = 0u64
+}
+
+/// A fresh model over `entries` with no filter applied.
+pub fn new_model(entries: Vec<vmate_blood.core.db.models.StoredConfig>) -> RecentModel {
+    let mut m = RecentModel {
+        entries: entries
+        visible: Vec.new<u64>()
+        selected: 0u64
+        offset: 0u64
+        filter: "".clone()
+        filter_input: false
+        status: "".clone()
+        status_ok: false
+    }
+    rebuild(mut m)
+    m
+}
+
+/// Move the selection by `delta` rows, clamped to the visible range.
+fn move_selection(mut m: RecentModel, delta: i64) {
+    if m.visible.is_empty() {
+        return
+    }
+    let len = m.visible.len().to_i64()
+    let next = m.selected.to_i64() + delta
+    if next < 0i64 {
+        m.selected = 0u64
+    } else if next >= len {
+        m.selected = (len - 1i64).to_u64()
+    } else {
+        m.selected = next.to_u64()
+    }
+}
+
+/// Keep the selected row inside the viewport of `viewport` rows.
+fn adjust_offset(mut m: RecentModel, viewport: u64) {
+    if viewport == 0u64 {
+        m.offset = m.selected
+        return
+    }
+    if m.selected < m.offset {
+        m.offset = m.selected
+    }
+    if m.selected >= m.offset + viewport {
+        m.offset = m.selected - viewport + 1u64
+    }
+    let max_off = if m.visible.len() > viewport { m.visible.len() - viewport } else { 0u64 }
+    if m.offset > max_off {
+        m.offset = max_off
+    }
+}
+
+/// The raw path at visible position `pos`, when it exists.
+fn path_at(m: RecentModel, pos: u64) -> Option<str> {
+    match m.visible.get_cloned(pos) {
+        .Some(index) => {
+            match m.entries.get_cloned(index) {
+                .Some(entry) => .Some(entry.path.clone())
+                .None => .None
+            }
+        }
+        .None => .None
+    }
+}
+
+/// The raw path of the selected entry, when one is selected.
+pub fn selected_path(m: RecentModel) -> Option<str> {
+    path_at(m, m.selected)
+}
+
+/// Copy the selected path and set the status line from the outcome.
+fn copy_selected(mut m: RecentModel) needs { std.sys.Fs, std.sys.Stdio } {
+    match path_at(m, m.selected) {
+        .Some(path) => {
+            match vmate_blood.cli.print.copy_text(path.clone()) {
+                .Ok(method) => {
+                    m.status = "Copied: $path ($method)"
+                    m.status_ok = true
+                }
+                .Err(e) => {
+                    m.status = "copy failed: $e".clone()
+                    m.status_ok = false
+                }
+            }
+        }
+        .None => { }
+    }
+}
+
+/// UTF-8 encode a scalar value (the key `code` for printable characters).
+fn scalar_text(code: u32) -> str {
+    let bytes = Vec.new<u8>()
+    if code < 128u32 {
+        bytes.push(code.to_u8())
+    } else if code < 2048u32 {
+        bytes.push((192u32 + code / 64u32).to_u8())
+        bytes.push((128u32 + code % 64u32).to_u8())
+    } else if code < 65536u32 {
+        bytes.push((224u32 + code / 4096u32).to_u8())
+        bytes.push((128u32 + (code / 64u32) % 64u32).to_u8())
+        bytes.push((128u32 + code % 64u32).to_u8())
+    } else {
+        bytes.push((240u32 + code / 262144u32).to_u8())
+        bytes.push((128u32 + (code / 4096u32) % 64u32).to_u8())
+        bytes.push((128u32 + (code / 64u32) % 64u32).to_u8())
+        bytes.push((128u32 + code % 64u32).to_u8())
+    }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+/// `s` without its last character (one whole UTF-8 scalar).
+fn pop_char(s: str) -> str {
+    let bytes = std.bytes.of_str(s)
+    let n = bytes.len()
+    if n == 0u64 {
+        return s
+    }
+    let view = bytes.view_of()
+    let cut = n - 1u64
+    while cut > 0u64 && (view[cut] & 192u8) == 128u8 {
+        cut = cut - 1u64
+    }
+    s[0..cut].clone()
+}
+
+/// The title line for the current filter state.
+pub fn title_text(filter: str, filter_input: bool, count: u64) -> str {
+    if filter_input {
+        " Recent Configs - filter: ${filter}_"
+    } else if filter.is_empty() {
+        " Recent Configs - $count entries"
+    } else {
+        " Recent Configs - filter: $filter"
+    }
+}
+
+/// Handle one key event in filter-input mode; always rebuilds afterwards.
+fn filter_key(mut m: RecentModel, code: u32) {
+    if code == terminal.KEY_ESCAPE {
+        m.filter = "".clone()
+        m.filter_input = false
+    } else if code == terminal.KEY_ENTER {
+        m.filter_input = false
+    } else if code == terminal.KEY_BACKSPACE {
+        m.filter = pop_char(m.filter.clone())
+    } else if code >= 32u32 {
+        m.filter.push(scalar_text(code))
+    }
+    rebuild(mut m)
+}
+
+/// Handle one key event in normal mode.
+fn normal_key(mut m: RecentModel, code: u32) needs { std.sys.Fs, std.sys.Stdio } {
+    if code == terminal.KEY_ESCAPE || code == 113u32 {
+        return
+    }
+    if code == 99u32 || code == terminal.KEY_ENTER {
+        copy_selected(mut m)
+    } else if code == 47u32 {
+        m.filter_input = true
+    } else if code == terminal.KEY_UP || code == 107u32 {
+        move_selection(mut m, -1i64)
+    } else if code == terminal.KEY_DOWN || code == 106u32 {
+        move_selection(mut m, 1i64)
+    }
+}
+
+/// Whether `code` with `mods` means quit in normal mode.
+fn is_quit_key(code: u32) -> bool {
+    code == terminal.KEY_ESCAPE || code == 113u32
+}
+
+/// Apply one decoded event; returns the runtime action to take.
+pub fn on_event(mut m: RecentModel, ev: terminal.Event, raw: [u8]) -> tui.Action needs { std.sys.Fs, std.sys.Stdio } {
+    match ev {
+        .Key { code, mods, kind } => {
+            if kind != terminal.KEY_PRESS {
+                return tui.Action.None
+            }
+            if mods & terminal.MOD_CTRL != 0u8 && code == 99u32 {
+                return tui.Action.Quit
+            }
+            if m.filter_input {
+                filter_key(mut m, code)
+                return tui.Action.Redraw
+            }
+            if is_quit_key(code) {
+                return tui.Action.Quit
+            }
+            normal_key(mut m, code)
+            tui.Action.Redraw
+        }
+        .Mouse { kind, button, col, row, mods } => {
+            if kind == terminal.MOUSE_SCROLL_UP {
+                move_selection(mut m, -1i64)
+                return tui.Action.Redraw
+            }
+            if kind == terminal.MOUSE_SCROLL_DOWN {
+                move_selection(mut m, 1i64)
+                return tui.Action.Redraw
+            }
+            if kind == terminal.MOUSE_PRESS && button == 0u32 && row >= 1u32 {
+                let idx = m.offset + (row - 1u32).to_u64()
+                if idx < m.visible.len() {
+                    m.selected = idx
+                    copy_selected(mut m)
+                }
+                return tui.Action.Redraw
+            }
+            tui.Action.None
+        }
+        _ => tui.Action.None
+    }
+}
+
+/// Widget messages never occur (no activatable widgets); ignore them.
+pub fn on_msg(mut m: RecentModel, move msg: u8) -> tui.Action {
+    tui.Action.None
+}
+
+/// The path text for a row: built-in display name, else the raw path.
+fn display_path(entry: vmate_blood.core.db.models.StoredConfig) -> str {
+    match vmate_blood.core.builtin.display_name(entry.path.clone()) {
+        .Some(name) => name
+        .None => entry.path.clone()
+    }
+}
+
+/// Left-justify `country` to four columns, as the Rust row format does.
+fn country_text(country: str) -> str {
+    let out = country.clone()
+    while out.len() < 4u64 {
+        out.push(" ")
+    }
+    out
+}
+
+/// Paint one entry row: gutter, cyan country, path, date, count.
+fn paint_row(mut v: tui.View<u8>, entry: vmate_blood.core.db.models.StoredConfig, selected: bool) {
+    let cyan_bold = tui.Style { foreground: ui.tokens.PackedColor.ansi(6u8), bold: true }
+    let gray = tui.Style { foreground: ui.tokens.PackedColor.ansi(8u8), bold: selected }
+    let plain = tui.Style { bold: selected }
+    let gutter = if selected { "> ".clone() } else { "  ".clone() }
+    let country = country_text(entry.country.clone())
+    let path = display_path(entry)
+    let last = vmate_blood.cli.commands.recent.last_success_text(entry.last_success_at.clone())
+    let count = vmate_blood.cli.print.i64_text(entry.success_count)
+    if selected {
+        v.row(background: ui.tokens.PackedColor.ansi(8u8)) { v =>
+            v.span(gutter, plain)
+            v.span(country, cyan_bold)
+            v.span("  ", plain)
+            v.span(path.clone(), plain)
+            v.span("  ", plain)
+            v.span(last, gray)
+            v.span("  ", plain)
+            v.span("x$count", plain)
+        }
+    } else {
+        v.row { v =>
+            v.span(gutter, plain)
+            v.span(country, cyan_bold)
+            v.span("  ", plain)
+            v.span(path.clone(), plain)
+            v.span("  ", plain)
+            v.span(last, gray)
+            v.span("  ", plain)
+            v.span("x$count", plain)
+        }
+    }
+}
+
+/// Paint one frame: title, the visible window, hint, and status rows.
+pub fn draw(mut m: RecentModel, mut v: tui.View<u8>) {
+    let height = v.height()
+    let viewport = if height > 3u16 { (height - 3u16).to_u64() } else { 0u64 }
+    adjust_offset(mut m, viewport)
+    let status_style = if m.status_ok {
+        tui.Style { foreground: ui.tokens.PackedColor.ansi(2u8) }
+    } else {
+        tui.Style { foreground: ui.tokens.PackedColor.ansi(1u8) }
+    }
+    let hint_style = tui.Style { foreground: ui.tokens.PackedColor.ansi(8u8) }
+    let status = m.status.clone()
+    v.col_keyed("root", width: .Fill, height: .Fill, gap: 0u8) { v =>
+        v.text(title_text(m.filter.clone(), m.filter_input, m.visible.len()))
+        v.col(height: .Fill) { v =>
+            let pos = m.offset
+            while pos < m.visible.len() && pos < m.offset + viewport {
+                match m.visible.get_cloned(pos) {
+                    .Some(index) => {
+                        match m.entries.get_cloned(index) {
+                            .Some(entry) => { paint_row(mut v, entry, pos == m.selected) }
+                            .None => { }
+                        }
+                    }
+                    .None => { }
+                }
+                pos = pos + 1u64
+            }
+        }
+        v.span(hint_text(), hint_style)
+        v.span(status, status_style)
+    }
+}
+
+/// Run the recent TUI over `entries` until the user quits.
+pub fn run(entries: Vec<vmate_blood.core.db.models.StoredConfig>) needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Stdio, terminal.HostSys, terminal.TermWakeCtlSys } {
+    let cfg = tui.RunConfig {}
+    let no_color = match std.sys.Env.var_non_empty("NO_COLOR") {
+        .Some(_) => true
+        .None => false
+    }
+    let caps = terminal.caps_for_env(
+        std.sys.Env.var_non_empty("TERM") ?? "xterm".clone(),
+        std.sys.Env.var_non_empty("COLORTERM") ?? "".clone(),
+        .None,
+        std.sys.Env.var_non_empty("TERM_PROGRAM"),
+        no_color,
+    )
+    let mut rt = tui.Runtime.new<u8>(80u16, 24u16, .Dark, caps, cfg)
+    let wch = terminal.WakeChannel.open()
+    let rx_ch = std.sync.Channel.new<u8>(8u64)
+    let mut model = new_model(entries)
+    tui.run(mut rt, mut model, cfg, wch, rx_ch, draw, on_msg, on_event)
+    terminal.WakeChannel.close(move wch)
+    rx_ch.close()
+}

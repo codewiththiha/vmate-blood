@@ -1,16 +1,15 @@
-/// Interactive scan cancellation: terminal keys and shutdown signals,
-/// polled on a background task while the scan runs.
+/// Interactive scan cancellation, polled on the main thread while the
+/// scan runs on a forked task.
 ///
 /// Mirrors the Rust `ScanInput` + signal task pair: raw-mode key polling
 /// (`q`, Escape, Ctrl+C) and SIGINT/SIGTERM/SIGHUP all cancel the scan
-/// token. The poller opens its own terminal host and signal watcher
-/// inside the fork, so nothing linear crosses the boundary; it exits
-/// when the stop token is cancelled (or immediately, signals aside, when
-/// the streams are not a terminal).
+/// token. Blood workers cannot reach the terminal host service, so the
+/// scan itself is the forked side and this poller stays on the main
+/// thread, alternating 100 ms key reads with task-finished checks.
 namespace vmate_blood.cli.ui.scan_input
 
 /// Drain every complete event in `input` into quit checks.
-fn drain(mut scr: terminal.Screen, input: [u8], cancel: std.tasks.CancelToken) {
+fn drain(mut scr: terminal.Screen, input: [u8], cancel: std.tasks.CancelToken) needs { std.tasks.Tasks } {
     loop {
         let ev = terminal.Screen.read_event(mut scr, input)
         if ev is terminal.Event.None {
@@ -23,21 +22,46 @@ fn drain(mut scr: terminal.Screen, input: [u8], cancel: std.tasks.CancelToken) {
     }
 }
 
-/// The poll loop: keys when interactive, signals always, until `stop`.
-fn poll_loop(cancel: std.tasks.CancelToken, stop: std.tasks.CancelToken) needs {
-    std.os.ExitCleanup,
-    std.os.Libc,
-    std.sys.Env,
-    std.sys.Signals,
-    std.tasks.Tasks,
-    terminal.HostSys,
-} {
-    let watcher: Option<std.sys.SignalWatcher> = match std.sys.Signals.open(vmate_blood.core.system.signal.watched_signals()) {
+/// Whether a shutdown signal is pending on the optional watcher.
+pub fn signal_ready(watcher: Option<std.sys.SignalWatcher>) -> bool needs { std.sys.Signals } {
+    match watcher {
+        .Some(w) => {
+            match vmate_blood.core.system.signal.poll_shutdown(w) {
+                .Some(_) => true
+                .None => false
+            }
+        }
+        .None => false
+    }
+}
+
+/// Open the shutdown watcher, or `.None` when the OS refused it.
+pub fn open_watcher() -> Option<std.sys.SignalWatcher> needs { std.sys.Signals } {
+    match try std.sys.Signals.open(vmate_blood.core.system.signal.watched_signals()) {
         .Ok(w) => .Some(w)
         .Err(_) => .None
     }
-    let mut host = terminal.Host.open()
-    let tty = terminal.Host.is_tty(host)
+}
+
+/// Close the watcher when present, ignoring close failures.
+pub fn close_watcher(move watcher: Option<std.sys.SignalWatcher>) needs { std.sys.Signals } {
+    match watcher {
+        .Some(w) => {
+            match try std.sys.SignalWatcher.close(move w) {
+                .Ok(_) => { }
+                .Err(_) => { }
+            }
+        }
+        .None => { }
+    }
+}
+
+/// Open the raw terminal host and its key-decoding screen.
+///
+/// The screen size is nominal: it only decodes key bytes here, never
+/// draws. The caller closes the host when the scan task finishes.
+pub fn open_poller() -> (terminal.Host, terminal.Screen) needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, terminal.HostSys } {
+    let host = terminal.Host.open()
     let no_color = match std.sys.Env.var_non_empty("NO_COLOR") {
         .Some(_) => true
         .None => false
@@ -49,57 +73,28 @@ fn poll_loop(cancel: std.tasks.CancelToken, stop: std.tasks.CancelToken) needs {
         std.sys.Env.var_non_empty("TERM_PROGRAM"),
         no_color,
     )
-    let mut scr = terminal.Screen.from_caps(caps, .Dark, 80u16, 24u16)
-    let buf: [u8; 64] = [0; 64]
-    let live = tty
-    loop {
-        if std.tasks.CancelToken.is_cancelled(stop) {
-            break
-        }
-        match watcher {
-            .Some(w) => {
-                match vmate_blood.core.system.signal.poll_shutdown(w) {
-                    .Some(_) => { cancel.cancel() }
-                    .None => { }
-                }
-            }
-            .None => { }
-        }
-        if live {
-            let until = std.perf.now_ns() + 100000000u64
-            let n = terminal.Host.read(mut host, until, mut buf)
-            if n > 0 {
-                terminal.Screen.keys_from_host(mut scr, host)
-                drain(mut scr, buf[0..n.to_u64()], cancel)
-            } else if n == 0 {
-                terminal.Screen.keys_from_start(mut scr)
-                drain(mut scr, buf[0..0u64], cancel)
-            } else {
-                // Read failed/EOF (terminal already restored): stop.
-                break
-            }
-        } else {
-            std.tasks.CancelToken.wait_timeout(stop, 50000000u64)
-        }
-    }
-    terminal.Host.close(move host)
-    match watcher {
-        .Some(w) => {
-            match std.sys.SignalWatcher.close(move w) {
-                .Ok(_) => { }
-                .Err(_) => { }
-            }
-        }
-        .None => { }
-    }
+    let scr = terminal.Screen.from_caps(caps, .Dark, 80u16, 24u16)
+    (host, scr)
 }
 
-/// Start the poller on a background task; the caller cancels `stop` and
-/// joins the task to restore the terminal before continuing.
-pub fn start(cancel: std.tasks.CancelToken, stop: std.tasks.CancelToken) -> std.tasks.Task<(), std.NoError> needs { std.tasks.Tasks } {
-    fork {
-        provide { std.os.ExitCleanup, std.os.Libc, std.sys.Signals.Live, terminal.HostSys } {
-            poll_loop(cancel, stop)
-        }
+/// One poll iteration: signal check, then a 100 ms key read.
+///
+/// Returns whether the key read is still live; on EOF or read failure
+/// the host has already restored the terminal, so the caller falls back
+/// to signal-only waiting.
+pub fn poll_once(mut host: terminal.Host, mut scr: terminal.Screen, mut buf: [u8], watcher: Option<std.sys.SignalWatcher>, cancel: std.tasks.CancelToken) -> bool needs { std.os.ExitCleanup, std.os.Libc, std.sys.Signals, std.tasks.Tasks, terminal.HostSys } {
+    if signal_ready(watcher) {
+        cancel.cancel()
+    }
+    let until = std.perf.now_ns() + 100000000u64
+    let n = terminal.Host.read(mut host, until, mut buf)
+    if n > 0 {
+        terminal.Screen.keys_from_host(mut scr, host)
+        drain(mut scr, buf[0..n.to_u64()], cancel)
+        true
+    } else if n == 0 {
+        true
+    } else {
+        false
     }
 }

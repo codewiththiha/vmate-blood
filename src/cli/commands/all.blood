@@ -13,6 +13,7 @@ pub fn run(
     args: vmate_blood.cli.args.AllArgs,
     verbose: u64,
 ) -> Result<(), str> needs {
+    std.os.ExitCleanup,
     std.os.Libc,
     std.sys.Clock,
     std.sys.Dns,
@@ -24,6 +25,7 @@ pub fn run(
     std.sys.Signals,
     std.sys.Stdio,
     std.tasks.Tasks,
+    terminal.HostSys,
     http.Client,
     vmate_blood.core.ovpn.process.VpnTester,
     vmate_blood.core.scan.report.ScanProgress,

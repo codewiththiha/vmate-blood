@@ -223,7 +223,7 @@ test "verbose progress: total, success and failed lines" {
 }
 
 test "run: save-defaults short-circuits without scanning" {
-    provide { std.os.Libc, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, FakeTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+    provide { std.os.ExitCleanup, std.os.Libc, std.sys.Signals.Live, terminal.HostSys, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, FakeTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
         let settings = test_settings("/tmp/vmateb-scan-save.db".clone(), true)
         let args = vmate_blood.cli.args.ScanArgs {
             dir: .None
@@ -249,7 +249,7 @@ test "run: save-defaults short-circuits without scanning" {
 }
 
 test "run: scans a directory and prints the report" {
-    provide { std.os.Libc, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, FakeTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+    provide { std.os.ExitCleanup, std.os.Libc, std.sys.Signals.Live, terminal.HostSys, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, FakeTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
         seed("/tmp/vmateb-scan-cmd".clone(), "jp_one.ovpn".clone())
         seed("/tmp/vmateb-scan-cmd".clone(), "jp_fail.ovpn".clone())
         let settings = test_settings("/tmp/vmateb-scan-cmd.db".clone(), false)
