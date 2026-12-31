@@ -1,0 +1,46 @@
+/// Tests for `vmate_blood.cli.commands.managed`: UUID validation keeps
+/// option-like values out, the active-listing parse trims lines, and the
+/// platform gate refuses before any `nmcli` call on this host. Live
+/// NetworkManager behaviour is Linux-only by definition and stays
+/// unverified here (no Linux runner in this goal).
+namespace vmate_blood.cli.commands.managed
+
+/// A fixed environment for the platform gate.
+fn test_env() -> std.sys.EnvMap {
+    std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
+}
+
+test "uuid: canonical form accepted, lookalikes rejected" {
+    assert validate_uuid("01234567-89ab-cdef-0123-456789abcdef".clone())
+    assert !validate_uuid("--help".clone())
+    assert !validate_uuid("vpn name".clone())
+    assert !validate_uuid("01234567-89ab-cdef-0123-456789abcdeg".clone())
+    assert !validate_uuid("01234567-89ab-cdef-0123-456789abcde".clone())
+    assert !validate_uuid("0123456789ab-cdef-0123-456789abcdef".clone())
+    assert !validate_uuid("".clone())
+}
+
+test "listing: the uuid line matches after trimming" {
+    let uuid = "01234567-89ab-cdef-0123-456789abcdef".clone()
+    let listing = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\n 01234567-89ab-cdef-0123-456789abcdef \nffffffff-1111-2222-3333-444444444444\n".clone()
+    assert lists_profile(listing.clone(), uuid.clone())
+    assert !lists_profile(listing.clone(), "99999999-8888-7777-6666-555555555555".clone())
+    assert !lists_profile("".clone(), uuid.clone())
+}
+
+test "run: refuses off Linux before touching nmcli" {
+    provide { std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Fixed, std.sys.Signals.Live, std.sys.Stdio.Capture } {
+        let args = vmate_blood.cli.args.ManagedArgs { uuid: "01234567-89ab-cdef-0123-456789abcdef".clone() }
+        let outcome = run(args)
+        match outcome {
+            .Err(message) => {
+                if message == "managed requires Linux NetworkManager; raw connect remains available" {
+                    assert true
+                } else {
+                    std.test.fail_msg("unexpected refusal: $message")
+                }
+            }
+            .Ok(()) => { std.test.fail_msg("managed must refuse off Linux") }
+        }
+    }
+}

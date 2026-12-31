@@ -133,7 +133,7 @@ test "persist: writes explicit connect flags" {
 }
 
 /// Seed a memory repo holding one successful JP config.
-fn seeded_repo() -> vmate_blood.core.db.repo.Repo needs { std.sys.Fs, std.sys.Random, std.test.Asserts } fails { bsqlite.Error } {
+fn seeded_repo() -> vmate_blood.core.db.repo.Repo needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.test.Asserts } fails { bsqlite.Error } {
     let repo = vmate_blood.core.db.repo.open("/tmp/vmateb-conn-queue.db".clone())?
     errdefer vmate_blood.core.db.repo.close(move repo)
     let _ = vmate_blood.core.db.repo.record_success(mut repo, "/tmp/vmateb-conn/jp_one.ovpn".clone(), "h1".clone(), .None, "JP".clone(), "filename".clone())?
@@ -141,7 +141,7 @@ fn seeded_repo() -> vmate_blood.core.db.repo.Repo needs { std.sys.Fs, std.sys.Ra
 }
 
 test "queue: strict filter rejects a mismatched explicit config" {
-    provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.Dns.Memory, std.sys.Clock.Fixed, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Dns.Memory, std.sys.Clock.Fixed, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
         let repo = seeded_repo()?
         let settings = test_settings("/tmp/vmateb-conn-queue.db".clone(), jp_filter())
         let args = vmate_blood.cli.args.ConnectArgs {
@@ -166,7 +166,7 @@ test "queue: strict filter rejects a mismatched explicit config" {
 }
 
 test "queue: explicit config first, stored successes as fallbacks" {
-    provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.Dns.Memory, std.sys.Clock.Fixed, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Dns.Memory, std.sys.Clock.Fixed, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
         let repo = seeded_repo()?
         let settings = test_settings("/tmp/vmateb-conn-queue.db".clone(), jp_filter())
         let args = vmate_blood.cli.args.ConnectArgs {
@@ -182,6 +182,7 @@ test "queue: explicit config first, stored successes as fallbacks" {
         let queue = match queued {
             .Ok(found) => found
             .Err(message) => { std.test.fail_msg("queue failed: $message")
+                vmate_blood.core.db.repo.close(move repo)
                 return }
         }
         assert vmate_blood.core.connect.queue.len(queue) == 2u64

@@ -126,7 +126,9 @@ test "save-defaults: persists both scan and connect flags" {
             .Ok(()) => {}
             .Err(message) => { std.test.fail_msg("run failed: $message") }
         }
-        let loaded = vmate_blood.core.settings.load_from("/home/tester/.config/vmate/settings.json".clone())
+        let path = vmate_blood.core.paths.settings_path() catch { _ => { "".clone() } }
+        assert path.contains("/home/tester/")
+        let loaded = vmate_blood.core.settings.load_from(path.clone())
         assert loaded.max_workers == .Some(2u64)
         assert loaded.retry_count == .Some(3u32)
         let text = captured()

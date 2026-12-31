@@ -152,7 +152,7 @@ pub fn build_queue(
     args: vmate_blood.cli.args.ConnectArgs,
     cooldown_secs: u64,
     mut repo: vmate_blood.core.db.repo.Repo,
-) -> Result<vmate_blood.core.connect.queue.ConnectQueue, str> needs { std.sys.Env, std.sys.Dns, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client } {
+) -> Result<vmate_blood.core.connect.queue.ConnectQueue, str> needs { std.sys.Env, std.sys.Dns, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, http.Client } {
     let candidates = Vec.new<vmate_blood.core.connect.queue.Candidate>()
     match args.config {
         .Some(raw) => {
@@ -213,7 +213,7 @@ pub fn run_session(
     provide { ConsoleHost(verbose > 0u64) } {
         let source = std.tasks.CancelSource.new()
         let token = std.tasks.CancelSource.token(source)
-        let watcher = match vmate_blood.core.system.signal.open_shutdown_watcher() {
+        let watcher: Option<std.sys.SignalWatcher> = match vmate_blood.core.system.signal.open_shutdown_watcher() {
             .Ok(opened) => .Some(opened)
             .Err(_) => .None
         }
