@@ -1,0 +1,21 @@
+/// Terminal detection helpers for the CLI layer.
+///
+/// Mirrors the Rust `ui::term` module: the TUIs and the hyperlink
+/// decoration engage only when the standard streams are real terminals,
+/// so pipes and redirected output always take the plain paths.
+namespace vmate_blood.cli.ui.term
+
+/// Whether standard input is attached to a terminal.
+pub fn stdin_tty() -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.is_tty(0)
+}
+
+/// Whether standard output is attached to a terminal.
+pub fn stdout_tty() -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.is_tty(1)
+}
+
+/// Whether both standard streams are terminals (an interactive run).
+pub fn interactive() -> bool needs { std.sys.Stdio } {
+    stdin_tty() && stdout_tty()
+}

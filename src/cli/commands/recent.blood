@@ -4,7 +4,8 @@
 /// the plain one: a `--copy-first` shortcut, otherwise an ASCII table
 /// (Country / Path / Last Success / Successes), then the optional export
 /// of everything matching the filter. Built-in configs show under their
-/// display name, exactly as the original's plain table does.
+/// display name; other paths are OSC 8 hyperlinks on a terminal, exactly
+/// as the original's plain table does.
 namespace vmate_blood.cli.commands.recent
 
 /// The `last_success_at` text trimmed to `YYYY-MM-DD HH:MM`, or `-`.
@@ -23,8 +24,8 @@ pub fn last_success_text(at: Option<str>) -> str {
     }
 }
 
-/// The plain table of `entries`, with built-in display names.
-pub fn table_text(entries: Vec<vmate_blood.core.db.models.StoredConfig>) -> str needs { std.sys.Env } {
+/// The plain table of `entries`: display names, OSC 8 links on a tty.
+pub fn table_text(entries: Vec<vmate_blood.core.db.models.StoredConfig>) -> str needs { std.sys.Env, std.sys.Stdio } {
     let headers = Vec.new<str>()
     headers.push("Country".clone())
     headers.push("Path".clone())
@@ -35,7 +36,16 @@ pub fn table_text(entries: Vec<vmate_blood.core.db.models.StoredConfig>) -> str 
         let country = entry.country.clone()
         let path = match vmate_blood.core.builtin.display_name(entry.path.clone()) {
             .Some(name) => name
-            .None => entry.path.clone()
+            .None => {
+                if vmate_blood.cli.ui.term.stdout_tty() {
+                    match vmate_blood.cli.ui.hyperlink.osc8_file_hyperlink(entry.path.clone()) {
+                        .Some(link) => link
+                        .None => entry.path.clone()
+                    }
+                } else {
+                    entry.path.clone()
+                }
+            }
         }
         let last = last_success_text(entry.last_success_at.clone())
         let successes = vmate_blood.cli.print.i64_text(entry.success_count)

@@ -37,3 +37,33 @@ test "print: copy writes the OSC 52 payload to /dev/tty" {
         assert written.contains("]52;c;aGVsbG8=")
     }
 }
+
+test "print: visible len ignores escape sequences" {
+    assert visible_len("plain") == 5u64
+    let link = vmate_blood.cli.ui.hyperlink.osc8_file_hyperlink("/tmp/a b.ovpn".clone()) ?? "".clone()
+    assert visible_len(link) == 13u64
+}
+
+test "print: table pads hyperlinks by visible width" {
+    let link = vmate_blood.cli.ui.hyperlink.osc8_file_hyperlink("/tmp/a b.ovpn".clone()) ?? "".clone()
+    let headers = Vec.new<str>()
+    headers.push("Path".clone())
+    let plain_row = Vec.new<str>()
+    plain_row.push("/tmp/plain-long.ovpn".clone())
+    let link_row = Vec.new<str>()
+    link_row.push(link.clone())
+    let rows = Vec.new<Vec<str>>()
+    rows.push(plain_row)
+    rows.push(link_row)
+    let text = table(headers, rows)
+    let border = "+----------------------+\n".clone()
+    let expected = "".clone()
+    expected.push(border.clone())
+    expected.push("| Path                 |\n".clone())
+    expected.push(border.clone())
+    expected.push("| ".clone())
+    expected.push(link)
+    expected.push("        |\n".clone())
+    expected.push(border)
+    assert text == expected
+}

@@ -1,0 +1,38 @@
+/// Tests for `vmate_blood.cli.ui.hyperlink`: absolute paths become OSC 8
+/// file links with percent-encoded URLs, relative paths return nothing,
+/// and the escape framing matches the Rust `url` crate output shape.
+namespace vmate_blood.cli.ui.hyperlink
+
+/// The link text, or empty when there is none.
+fn text_of(link: Option<str>) -> str {
+    match link {
+        .Some(s) => s
+        .None => "".clone()
+    }
+}
+
+test "hyperlink: plain absolute path wraps verbatim" {
+    let link = text_of(osc8_file_hyperlink("/tmp/a.ovpn".clone()))
+    assert link.byte(0u64) == 27u8
+    assert link.byte(1u64) == 93u8
+    assert link.contains("file:///tmp/a.ovpn")
+    assert link.contains("/tmp/a.ovpn")
+    assert link.byte(link.len() - 2u64) == 27u8
+    assert link.byte(link.len() - 1u64) == 92u8
+}
+
+test "hyperlink: spaces and unicode are percent-encoded" {
+    let spaced = text_of(osc8_file_hyperlink("/tmp/my config.ovpn".clone()))
+    assert spaced.contains("file:///tmp/my%20config.ovpn")
+    let unicode = text_of(osc8_file_hyperlink("/tmp/café.ovpn".clone()))
+    assert unicode.contains("file:///tmp/caf%C3%A9.ovpn")
+}
+
+test "hyperlink: relative path returns nothing" {
+    let link = osc8_file_hyperlink("configs/a.ovpn".clone())
+    let missing = match link {
+        .Some(_) => false
+        .None => true
+    }
+    assert missing
+}

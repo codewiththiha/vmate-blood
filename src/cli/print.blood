@@ -39,6 +39,51 @@ pub fn i64_text(n: i64) -> str {
     }
 }
 
+/// The display width of `s`: its byte length minus ANSI escape sequences
+/// (CSI and OSC), which occupy no terminal cells. Hyperlinked cells (OSC 8)
+/// therefore pad by their visible text, like the original table widget.
+pub fn visible_len(s: str) -> u64 {
+    let total = s.len()
+    let index = 0u64
+    let visible = 0u64
+    while index < total {
+        let b = s.byte(index)
+        if b == 27u8 && index + 1u64 < total {
+            let next = s.byte(index + 1u64)
+            if next == 91u8 {
+                index = index + 2u64
+                while index < total {
+                    let c = s.byte(index)
+                    index = index + 1u64
+                    if c >= 64u8 && c <= 126u8 {
+                        break
+                    }
+                }
+            } else if next == 93u8 {
+                index = index + 2u64
+                while index < total {
+                    let c = s.byte(index)
+                    if c == 7u8 {
+                        index = index + 1u64
+                        break
+                    }
+                    if c == 27u8 && index + 1u64 < total && s.byte(index + 1u64) == 92u8 {
+                        index = index + 2u64
+                        break
+                    }
+                    index = index + 1u64
+                }
+            } else {
+                index = index + 2u64
+            }
+        } else {
+            visible = visible + 1u64
+            index = index + 1u64
+        }
+    }
+    visible
+}
+
 /// One border line for the given column widths.
 fn border(widths: Vec<u64>) -> str {
     let out = "+".clone()
@@ -66,7 +111,7 @@ fn row_line(cells: Vec<str>, widths: Vec<u64>) -> str {
         let cell = cells.get_cloned(index) ?? "".clone()
         let padded = " ".clone()
         padded.push(cell)
-        while padded.len() < width + 1u64 {
+        while visible_len(padded) < width + 1u64 {
             padded.push(" ")
         }
         padded.push(" ")
@@ -83,7 +128,7 @@ pub fn table(headers: Vec<str>, rows: Vec<Vec<str>>) -> str {
     let h = 0u64
     while h < headers.len() {
         let cell = headers.get_cloned(h) ?? "".clone()
-        widths.push(cell.len())
+        widths.push(visible_len(cell))
         h = h + 1u64
     }
     let r = 0u64
@@ -93,8 +138,9 @@ pub fn table(headers: Vec<str>, rows: Vec<Vec<str>>) -> str {
         while c < row.len() && c < widths.len() {
             let cell = row.get_cloned(c) ?? "".clone()
             let current = widths.get_cloned(c) ?? 0u64
-            if cell.len() > current {
-                widths[c] = cell.len()
+            let shown = visible_len(cell)
+            if shown > current {
+                widths[c] = shown
             }
             c = c + 1u64
         }

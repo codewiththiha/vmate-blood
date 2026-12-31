@@ -1,0 +1,41 @@
+/// Terminal key mapping for the connect screens.
+///
+/// Mirrors the Rust `ui::input::command` mapping: key-press events only,
+/// Ctrl+C and `q`/Escape quit, `n` next, `r` reconnect, `c` copy path,
+/// `v` toggle verbose, `?` help. Pure function over `terminal.Event` so
+/// hosts and tests share one definition.
+namespace vmate_blood.cli.ui.input
+
+/// Map a terminal event to a connect user command, if it is one.
+pub fn command_for_event(ev: terminal.Event) -> Option<vmate_blood.core.connect.host.UserCommand> {
+    match ev {
+        .Key { code, mods, kind } => {
+            if kind != terminal.KEY_PRESS {
+                return .None
+            }
+            if mods & terminal.MOD_CTRL != 0u8 && (code == 99u32 || code == 67u32) {
+                return .Some(.Quit)
+            }
+            if code == terminal.KEY_ESCAPE || code == 113u32 {
+                return .Some(.Quit)
+            }
+            if code == 110u32 {
+                return .Some(.Next)
+            }
+            if code == 114u32 {
+                return .Some(.Reconnect)
+            }
+            if code == 99u32 {
+                return .Some(.CopyPath)
+            }
+            if code == 118u32 {
+                return .Some(.ToggleVerbose)
+            }
+            if code == 63u32 {
+                return .Some(.Help)
+            }
+            .None
+        }
+        _ => .None
+    }
+}

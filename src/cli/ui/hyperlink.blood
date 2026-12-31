@@ -1,0 +1,70 @@
+/// OSC 8 terminal hyperlinks to local files.
+///
+/// Mirrors the Rust `ui::hyperlink` module: an absolute path becomes a
+/// `file://` URL with percent-encoded segments, wrapped in OSC 8 escape
+/// sequences so terminals render the path as a clickable link. Relative
+/// paths cannot form a file URL and return nothing.
+namespace vmate_blood.cli.ui.hyperlink
+
+/// Whether `b` may appear verbatim in a file URL path.
+fn url_byte_ok(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8)
+        || b == 45u8 || b == 46u8 || b == 95u8 || b == 126u8
+        || b == 33u8 || b == 36u8 || b == 38u8 || b == 39u8 || b == 40u8
+        || b == 41u8 || b == 42u8 || b == 43u8 || b == 44u8 || b == 59u8
+        || b == 61u8 || b == 58u8 || b == 64u8 || b == 47u8
+}
+
+/// The uppercase hex digit for a nibble value.
+fn hex_digit(n: u64) -> u8 {
+    "0123456789ABCDEF".byte(n)
+}
+
+/// Wrap `path` in an OSC 8 hyperlink to the file.
+///
+/// Returns nothing when the path is not absolute (the `url` crate's
+/// `Url::from_file_path` likewise rejects relative paths).
+pub fn osc8_file_hyperlink(path: str) -> Option<str> {
+    if !path.starts_with("/") {
+        return .None
+    }
+    let url = Vec.new<u8>()
+    for b in std.bytes.of_str("file://").view_of() {
+        url.push(b)
+    }
+    let index = 0u64
+    while index < path.len() {
+        let b = path.byte(index)
+        if url_byte_ok(b) {
+            url.push(b)
+        } else {
+            let n = b.to_u64()
+            url.push(37u8)
+            url.push(hex_digit(n / 16u64))
+            url.push(hex_digit(n % 16u64))
+        }
+        index = index + 1u64
+    }
+    let payload = Vec.new<u8>()
+    payload.push(27u8)
+    payload.push(93u8)
+    for b in std.bytes.of_str("8;;").view_of() {
+        payload.push(b)
+    }
+    for b in url.view_of() {
+        payload.push(b)
+    }
+    payload.push(27u8)
+    payload.push(92u8)
+    for b in std.bytes.of_str(path).view_of() {
+        payload.push(b)
+    }
+    payload.push(27u8)
+    payload.push(93u8)
+    for b in std.bytes.of_str("8;;").view_of() {
+        payload.push(b)
+    }
+    payload.push(27u8)
+    payload.push(92u8)
+    .Some(std.text.from_utf8_lossy(payload.view_of()))
+}

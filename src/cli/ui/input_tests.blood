@@ -1,0 +1,46 @@
+/// Tests for `vmate_blood.cli.ui.input`: the key-to-command mapping keeps
+/// the Rust contract — press-only delivery, Ctrl+C and `q`/Escape quit
+/// (plain `c` is copy, not quit), and the n/r/c/v/? command keys.
+namespace vmate_blood.cli.ui.input
+
+/// A key event for `code` with modifiers `mods` and event `kind`.
+fn key(code: u32, mods: u8, kind: u8) -> terminal.Event {
+    terminal.Event.Key { code: code, mods: mods, kind: kind }
+}
+
+/// The command as a short tag, for compact assertions.
+fn cmd_text(cmd: Option<vmate_blood.core.connect.host.UserCommand>) -> str {
+    match cmd {
+        .Some(c) => match c {
+            .Quit => "quit".clone()
+            .Next => "next".clone()
+            .Reconnect => "reconnect".clone()
+            .CopyPath => "copy".clone()
+            .ToggleVerbose => "verbose".clone()
+            .Help => "help".clone()
+        }
+        .None => "none".clone()
+    }
+}
+
+test "input: q and escape quit, ctrl+c quits" {
+    assert cmd_text(command_for_event(key(113u32, 0u8, terminal.KEY_PRESS))) == "quit"
+    assert cmd_text(command_for_event(key(terminal.KEY_ESCAPE, 0u8, terminal.KEY_PRESS))) == "quit"
+    assert cmd_text(command_for_event(key(99u32, terminal.MOD_CTRL, terminal.KEY_PRESS))) == "quit"
+    assert cmd_text(command_for_event(key(67u32, terminal.MOD_CTRL, terminal.KEY_PRESS))) == "quit"
+}
+
+test "input: command keys map and plain c copies" {
+    assert cmd_text(command_for_event(key(110u32, 0u8, terminal.KEY_PRESS))) == "next"
+    assert cmd_text(command_for_event(key(114u32, 0u8, terminal.KEY_PRESS))) == "reconnect"
+    assert cmd_text(command_for_event(key(99u32, 0u8, terminal.KEY_PRESS))) == "copy"
+    assert cmd_text(command_for_event(key(118u32, 0u8, terminal.KEY_PRESS))) == "verbose"
+    assert cmd_text(command_for_event(key(63u32, 0u8, terminal.KEY_PRESS))) == "help"
+}
+
+test "input: releases, unknown keys and mouse are ignored" {
+    assert cmd_text(command_for_event(key(113u32, 0u8, terminal.KEY_RELEASE))) == "none"
+    assert cmd_text(command_for_event(key(120u32, 0u8, terminal.KEY_PRESS))) == "none"
+    let mouse = terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 3u32, row: 4u32, mods: 0u8 }
+    assert cmd_text(command_for_event(mouse)) == "none"
+}
