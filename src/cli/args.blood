@@ -1,0 +1,145 @@
+/// Command-line interface definition, mirroring the Rust `cli.rs` (clap).
+///
+/// The shape matches the original flags and defaults: global `--filter`,
+/// `--db`, `--openvpn-bin`, `--killall`, `--no-elevate`, `--ipinfo-token`,
+/// `--save-defaults`, and the subcommands scan, connect, recent, all,
+/// export, managed, doctor, completions. Numeric options take plain
+/// seconds (bare numbers are seconds, like the Go original).
+namespace vmate_blood.cli.args
+
+/// The root command: global options plus one subcommand.
+@derive(cli.Command)
+pub struct Cli {
+    @cli.Command(count: true, short: "v", help: "Increase verbosity")
+    verbose: u32 = 0u32
+    @cli.Command(long: "filter", short: "f", delimiter: ",", value_name: "COUNTRY", help: "Filter by country code")
+    filter: Vec<str>
+    @cli.Command(long: "db", env: "VMATE_DB", help: "Path to the SQLite database")
+    db: Option<str> = .None
+    @cli.Command(long: "openvpn-bin", env: "VMATE_OPENVPN_BIN", default: "openvpn", help: "OpenVPN binary to use")
+    openvpn_bin: str
+    @cli.Command(long: "killall", help: "Also run killall -9 openvpn on shutdown")
+    killall: bool = false
+    @cli.Command(long: "no-elevate", help: "Run with current privileges")
+    no_elevate: bool = false
+    @cli.Command(long: "ipinfo-token", env: "IPINFO_TOKEN", help: "ipinfo.io API token")
+    ipinfo_token: Option<str> = .None
+    @cli.Command(long: "save-defaults", help: "Persist explicitly-passed defaults")
+    save_defaults: bool = false
+    @cli.Command(help: "Subcommand to run")
+    command: Command
+}
+
+/// The subcommands.
+@derive(cli.Command)
+pub enum Command {
+    /// Scan a directory and test OpenVPN configs.
+    Scan(ScanArgs)
+    /// Connect to a config, retrying intelligently.
+    Connect(ConnectArgs)
+    /// Show previously successful configs.
+    Recent(RecentArgs)
+    /// Scan, store results, then connect using stored results.
+    All(AllArgs)
+    /// Export successful configs.
+    Export(ExportArgs)
+    /// Run an existing Linux NetworkManager VPN without elevating vmate.
+    Managed(ManagedArgs)
+    /// Check dependencies and environment.
+    Doctor
+    /// Install shell completions (or print the script with --print).
+    Completions(CompletionsArgs)
+}
+
+/// `scan` options.
+@derive(cli.Command)
+pub struct ScanArgs {
+    @cli.Command(positional: true, help: "Directory containing .ovpn files")
+    dir: Option<str> = .None
+    @cli.Command(long: "provider", default: "vpn-gate", help: "Built-in provider to scan")
+    provider: str
+    @cli.Command(long: "proto", default: "udp", help: "Transport protocol (udp or tcp)")
+    proto: str
+    @cli.Command(long: "limit", short: "l", help: "Max matched configs to collect")
+    limit: Option<u64> = .None
+    @cli.Command(long: "timeout", short: "t", help: "Timeout per OpenVPN test in seconds")
+    timeout_secs: Option<u64> = .None
+    @cli.Command(long: "max", short: "m", help: "Max concurrent test processes")
+    max: Option<u64> = .None
+    @cli.Command(long: "modify", help: "Modify outdated cipher lines before testing")
+    modify: bool = false
+    @cli.Command(long: "backup", help: "Back up modified configs to .bak files")
+    backup: bool = false
+    @cli.Command(long: "export", help: "Export matched configs to this directory")
+    export: Option<str> = .None
+    @cli.Command(long: "no-save", help: "Do not save results to the database")
+    no_save: bool = false
+}
+
+/// `connect` options.
+@derive(cli.Command)
+pub struct ConnectArgs {
+    @cli.Command(positional: true, help: "Optional explicit config to connect to")
+    config: Option<str> = .None
+    @cli.Command(long: "connect-timeout", help: "Handshake timeout in seconds")
+    connect_timeout_secs: Option<u64> = .None
+    @cli.Command(long: "strict-filter", help: "Reject an explicit config not matching --filter")
+    strict_filter: bool = false
+    @cli.Command(long: "cooldown", help: "Cooldown before retrying a failed config (seconds)")
+    cooldown_secs: Option<u64> = .None
+    @cli.Command(long: "retry-count", help: "Retries before dropping a config")
+    retry_count: Option<u32> = .None
+    @cli.Command(long: "stability-grace", help: "Stable session time that resets retries (seconds)")
+    stability_grace_secs: Option<u64> = .None
+    @cli.Command(long: "no-interactive", help: "Disable interactive key handling")
+    no_interactive: bool = false
+}
+
+/// `recent` options.
+@derive(cli.Command)
+pub struct RecentArgs {
+    @cli.Command(long: "limit", default: "50", help: "Maximum number of entries")
+    limit: u64 = 50u64
+    @cli.Command(long: "all", help: "Show all entries")
+    all: bool = false
+    @cli.Command(long: "no-tui", help: "Print a plain table instead of the TUI")
+    no_tui: bool = false
+    @cli.Command(long: "copy-first", help: "Copy the first entry's path immediately")
+    copy_first: bool = false
+    @cli.Command(long: "export", help: "Also copy the listed configs to this directory")
+    export: Option<str> = .None
+}
+
+/// `all` options: scan plus connect options.
+@derive(cli.Command)
+pub struct AllArgs {
+    @cli.Command(help: "Scan options")
+    scan: ScanArgs
+    @cli.Command(help: "Connect options")
+    connect: ConnectArgs
+    @cli.Command(long: "no-connect", help: "Do not connect after scanning")
+    no_connect: bool = false
+}
+
+/// `export` options.
+@derive(cli.Command)
+pub struct ExportArgs {
+    @cli.Command(long: "out", short: "o", default: "./exported", help: "Destination directory")
+    out: str
+}
+
+/// `managed` options.
+@derive(cli.Command)
+pub struct ManagedArgs {
+    @cli.Command(positional: true, help: "NetworkManager connection UUID")
+    uuid: str
+}
+
+/// `completions` options.
+@derive(cli.Command)
+pub struct CompletionsArgs {
+    @cli.Command(positional: true, help: "Shell to install completions for")
+    shell: str
+    @cli.Command(long: "print", help: "Print the script instead of installing")
+    print: bool = false
+}

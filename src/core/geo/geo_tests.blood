@@ -1,0 +1,60 @@
+/// Tests for `vmate_blood.core.geo`: the filename country heuristic
+/// (lowercase, uppercase, absent, dot-delimited tokens), builtin path
+/// detection by location, the memo map round-trip, and ipinfo payload
+/// decoding (the lite payload carries both `country_code` and `country`).
+///
+/// Mirrors the Rust tests in `geo/mod.rs`, `geo/cache.rs` and
+/// `geo/ipinfo.rs`; the network call itself is covered by CI smoke only.
+namespace vmate_blood.core.geo
+
+test "geo: filename heuristic finds country" {
+    let found = country_from_filename("/configs/vpngate_20260801_jp_vpn-gate.ovpn")
+    let text = match found {
+        .Some(code) => vmate_blood.core.country.text(code)
+        .None => "".clone()
+    }
+    assert text == "JP"
+}
+
+test "geo: filename heuristic handles upper" {
+    let found = country_from_filename("/configs/KR-seoul.ovpn")
+    let text = match found {
+        .Some(code) => vmate_blood.core.country.text(code)
+        .None => "".clone()
+    }
+    assert text == "KR"
+}
+
+test "geo: filename heuristic returns none when absent" {
+    let found = country_from_filename("/configs/vpn-gate.ovpn")
+    assert found.is_none()
+}
+
+test "geo: memo round trip" {
+    let memo = vmate_blood.core.geo.cache.new()
+    let unknown_first = vmate_blood.core.geo.cache.get_view(memo, "1.2.3.4")
+    assert unknown_first.is_none()
+    let jp = vmate_blood.core.country.parse("JP") ?? vmate_blood.core.country.CountryCode.unknown()
+    vmate_blood.core.geo.cache.set(mut memo, "1.2.3.4".clone(), jp.clone())
+    let got = vmate_blood.core.geo.cache.get_view(memo, "1.2.3.4")
+    let text = match got {
+        .Some(code) => vmate_blood.core.country.text(code)
+        .None => "".clone()
+    }
+    assert text == "JP"
+}
+
+test "geo: lite payload decodes country code" {
+    let body = "{\"ip\": \"1.1.1.1\", \"asn\": \"AS13335\", \"as_name\": \"Cloudflare, Inc.\", \"as_domain\": \"cloudflare.com\", \"country_code\": \"AU\", \"country\": \"Australia\", \"continent_code\": \"OC\", \"continent\": \"Oceania\"}"
+    let parsed = vmate_blood.core.geo.ipinfo.parse_country(body)
+    let text = match parsed {
+        .Some(code) => vmate_blood.core.country.text(code)
+        .None => "".clone()
+    }
+    assert text == "AU"
+}
+
+test "geo: ipinfo build url" {
+    let url = vmate_blood.core.geo.ipinfo.lookup_url("1.1.1.1", "tok")
+    assert url == "https://api.ipinfo.io/lite/1.1.1.1?token=tok"
+}

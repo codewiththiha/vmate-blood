@@ -1,0 +1,103 @@
+/// Tests for `vmate_blood.core.settings`: JSON round-trip, corrupt-file
+/// fallback, and the explicit -> persisted -> built-in resolver order.
+///
+/// Mirrors the original Rust unit tests in `settings.rs` one-for-one.
+/// Tests for `vmate_blood.core.settings` (port of `settings.rs` tests).
+namespace vmate_blood.core.settings
+
+fn sample() -> UserSettings {
+    UserSettings {
+        max_workers: .Some(128)
+        limit: .Some(50)
+        scan_timeout_secs: .Some(20)
+        connect_timeout_secs: .Some(7)
+        cooldown_secs: .Some(45)
+        retry_count: .Some(3)
+        stability_grace_secs: .Some(9)
+    }
+}
+
+test "settings: save and load round trip" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/tmp") ?? std.test.fail_msg("make dir")
+        let path = "/tmp/settings-roundtrip.json"
+        save_to(sample(), path) ?? std.test.fail_msg("write settings")
+        let loaded = load_from(path)
+        assert max_workers(loaded, .None) == 128u64
+        assert limit(loaded, .None) == 50u64
+        assert scan_timeout_secs(loaded, .None) == 20u64
+        assert connect_timeout_secs(loaded, .None) == 7u64
+        assert cooldown_secs(loaded, .None) == 45u64
+        assert retry_count(loaded, .None) == 3u32
+        assert stability_grace_secs(loaded, .None) == 9u64
+    }
+}
+
+test "settings: corrupt json loads default" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/tmp") ?? std.test.fail_msg("make dir")
+        let path = "/tmp/settings-corrupt.json"
+        std.sys.Fs.write(path, std.bytes.of_str("{ not valid json !!!")) ?? std.test.fail_msg("write corrupt")
+        let loaded = load_from(path)
+        assert max_workers(loaded, .None) == 64u64
+        assert limit(loaded, .None) == 100u64
+        assert retry_count(loaded, .None) == 2u32
+    }
+}
+
+test "settings: missing file loads default" {
+    provide { std.sys.MemFs } {
+        let loaded = load_from("/tmp/definitely-missing-settings.json")
+        assert max_workers(loaded, .None) == 64u64
+    }
+}
+
+test "settings: resolvers use builtin default" {
+    let us = empty()
+    assert max_workers(us, .None) == 64u64
+    assert limit(us, .None) == 100u64
+    assert scan_timeout_secs(us, .None) == 15u64
+    assert connect_timeout_secs(us, .None) == 15u64
+    assert cooldown_secs(us, .None) == 30u64
+    assert retry_count(us, .None) == 2u32
+    assert stability_grace_secs(us, .None) == 5u64
+}
+
+test "settings: resolvers prefer persisted over builtin" {
+    let us = sample()
+    assert max_workers(us, .None) == 128u64
+    assert limit(us, .None) == 50u64
+    assert scan_timeout_secs(us, .None) == 20u64
+    assert connect_timeout_secs(us, .None) == 7u64
+    assert cooldown_secs(us, .None) == 45u64
+    assert retry_count(us, .None) == 3u32
+    assert stability_grace_secs(us, .None) == 9u64
+}
+
+test "settings: explicit wins over persisted" {
+    let us = sample()
+    assert max_workers(us, .Some(256)) == 256u64
+    assert limit(us, .Some(10)) == 10u64
+    assert scan_timeout_secs(us, .Some(30)) == 30u64
+    assert connect_timeout_secs(us, .Some(3)) == 3u64
+    assert cooldown_secs(us, .Some(5)) == 5u64
+    assert retry_count(us, .Some(5)) == 5u32
+    assert stability_grace_secs(us, .Some(1)) == 1u64
+}
+
+test "settings: persist_scan writes only passed fields" {
+    let us = empty()
+    persist_scan(mut us, ScanDefaults { max_workers: .Some(500), timeout_secs: .Some(20) })
+    assert max_workers(us, .None) == 500u64
+    assert limit(us, .None) == 100u64
+    assert scan_timeout_secs(us, .None) == 20u64
+    assert us.limit.is_none()
+}
+
+test "settings: persist_connect writes only passed fields" {
+    let us = empty()
+    persist_connect(mut us, ConnectDefaults { retry_count: .Some(4), cooldown_secs: .Some(45) })
+    assert retry_count(us, .None) == 4u32
+    assert cooldown_secs(us, .None) == 45u64
+    assert us.connect_timeout_secs.is_none()
+}

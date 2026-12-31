@@ -1,0 +1,39 @@
+/// Bound probe concurrency by the process file-descriptor budget,
+/// mirroring `scan/resources.rs`.
+///
+/// Each probe needs descriptors for the child process, its pipes and the
+/// config file; a conservative division keeps headroom for the runtime.
+namespace vmate_blood.core.scan.resources
+
+/// Reserved descriptors always left free for the runtime and stdio.
+const HEADROOM: u64 = 128
+
+/// Descriptors assumed available when the soft limit cannot be read.
+const FALLBACK_SOFT: u64 = 1024
+
+/// Probes allowed for a given soft descriptor `limit` (at least 1).
+pub fn descriptor_budget(limit: u64) -> u64 {
+    let usable = if limit > HEADROOM { limit - HEADROOM } else { 0u64 }
+    let share = usable / 6u64
+    if share < 1u64 {
+        return 1u64
+    }
+    share
+}
+
+/// The concurrency to use for `requested` workers under `soft` descriptors.
+pub fn cap_workers(requested: u64, soft: u64) -> u64 {
+    let asked = if requested < 1u64 { 1u64 } else { requested }
+    let allowed = descriptor_budget(soft)
+    if asked > allowed {
+        return allowed
+    }
+    asked
+}
+
+/// The concurrency for `requested` workers under the live process limit.
+pub fn workers(requested: u64) -> u64 needs { std.os.Libc } {
+    let soft = std.os.nofile_soft_limit()
+    let limit = if soft == 0u64 { FALLBACK_SOFT } else { soft }
+    cap_workers(requested, limit)
+}

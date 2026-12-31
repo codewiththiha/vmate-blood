@@ -1,0 +1,157 @@
+/// Export implementation, mirroring `export/service.rs`.
+///
+/// Copies configs into a destination directory under deduplicated,
+/// country-prefixed names; built-in configs export under their
+/// `{provider}_{host}-{port}_{COUNTRY}.ovpn` name so the remote is visible.
+/// A failed copy is counted, never fatal.
+namespace vmate_blood.core.export.service
+
+/// Outcome of an export run.
+pub struct ExportResult {
+    exported: u64
+    total: u64
+    dest: str
+}
+
+/// Build a country-prefixed, filesystem-safe file name.
+///
+/// Spaces become underscores, reserved characters are replaced, and the
+/// country is prepended: `my config.ovpn` becomes `JP_my_config.ovpn`.
+pub fn sanitize_filename(name: str, country: str) -> str {
+    let s = name.trim().clone()
+    let s = s.replace(" ", "_")
+    let s = replace_reserved(s)
+    if s.len() == 0 {
+        return "${country}_config.ovpn"
+    }
+    "${country}_$s"
+}
+
+/// Replace path separators and other reserved characters with underscores.
+fn replace_reserved(s: str) -> str {
+    let s = s.replace("/", "_")
+    let s = s.replace("\\", "_")
+    let s = s.replace(":", "_")
+    let s = s.replace("*", "_")
+    let s = s.replace("?", "_")
+    let s = s.replace("\"", "_")
+    let s = s.replace("<", "_")
+    let s = s.replace(">", "_")
+    s.replace("|", "_")
+}
+
+/// Desired exported file name for a source config, honoring built-in names.
+pub fn desired_name(src: str, country: str) -> str needs { std.sys.Env } {
+    match vmate_blood.core.builtin.export_name(src, country) {
+        .Some(name) => name
+        .None => {
+            let base = std.path.file_name(src) catch { _ => "config.ovpn".clone() }
+            sanitize_filename(base, country)
+        }
+    }
+}
+
+/// A destination path that does not collide with an existing file, appending
+/// `_1`, `_2`, ... as needed.
+pub fn unique_destination(dest_dir: str, desired: str) -> str needs { std.sys.Fs } {
+    let candidate = std.path.join(dest_dir, desired)
+    if !(std.sys.Fs.exists(candidate.clone()) ?? false) {
+        return candidate
+    }
+    let stem = file_stem(desired)
+    let ext = file_ext(desired)
+    match stem {
+        .Some(name) => {
+            match ext {
+                .Some(extension) => {
+                    for i in 1..100000u64 {
+                        let alt = std.path.join(dest_dir, "${name}_$i.$extension")
+                        if !(std.sys.Fs.exists(alt.clone()) ?? false) {
+                            return alt
+                        }
+                    }
+                    candidate
+                }
+                .None => candidate
+            }
+        }
+        .None => candidate
+    }
+}
+
+/// The stem of a bare file name: text before the last dot (never a dotfile).
+fn file_stem(desired: str) -> Option<str> {
+    let at = last_dot(desired)
+    match at {
+        .Some(i) => {
+            if i == 0u64 {
+                return .None
+            }
+            .Some(desired[0..i].clone())
+        }
+        .None => .None
+    }
+}
+
+/// The extension of a bare file name after its last dot, when any.
+fn file_ext(desired: str) -> Option<str> {
+    let at = last_dot(desired)
+    match at {
+        .Some(i) => {
+            if i == 0u64 || i + 1u64 >= desired.len() {
+                return .None
+            }
+            .Some(desired[i + 1u64..desired.len()].clone())
+        }
+        .None => .None
+    }
+}
+
+/// Index of the last '.' in `s`, when any.
+fn last_dot(s: str) -> Option<u64> {
+    let at: Option<u64> = .None
+    for i in 0..s.len() {
+        if s.byte(i) == 46u8 {
+            at = .Some(i)
+        }
+    }
+    at
+}
+
+/// Copy a single config into `dest` with a country-prefixed, deduplicated
+/// name. Returns whether the copy succeeded; a failure is never fatal.
+fn copy_config(src: str, country: str, dest: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let desired = desired_name(src, country)
+    let dst = unique_destination(dest, desired)
+    let bytes = std.sys.Fs.read(src) catch { _ => { return false } }
+    std.sys.Fs.write(dst, bytes) catch { _ => { return false } }
+    true
+}
+
+/// Copy the given `(path, country)` pairs into `dest`.
+pub fn export_pairs(
+    pairs: Vec<(str, str)>,
+    dest: str,
+) -> ExportResult needs { std.sys.Env, std.sys.Fs } fails { ExportError } {
+    std.sys.Fs.make_dir_all(dest) catch { _ => fail .CannotCreateDir { dest: dest.clone() } }
+    let exported = 0u64
+    for pair in pairs {
+        if copy_config(pair.0, pair.1, dest) {
+            exported = exported + 1u64
+        }
+    }
+    ExportResult { exported: exported, total: pairs.len(), dest: dest.clone() }
+}
+
+/// Why an export run failed.
+pub enum ExportError {
+    /// The destination directory could not be created.
+    CannotCreateDir { dest: str }
+}
+
+/// Error text for an `ExportError`.
+pub fn error_text(e: ExportError) -> str {
+    match e {
+        .CannotCreateDir { dest } => "cannot create export directory $dest"
+    }
+}

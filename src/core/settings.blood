@@ -1,0 +1,183 @@
+/// Persistent user defaults for scan/connect tunables.
+///
+/// The effective value for a tunable is resolved as:
+/// `explicit CLI flag -> persisted setting -> built-in default`.
+/// Persisted settings live in `<config>/settings.json` and are never allowed
+/// to break the CLI: a missing or corrupt file resolves to built-in defaults.
+namespace vmate_blood.core.settings
+
+/// User-chosen defaults. `Option` fields mean "not persisted".
+///
+/// JSON field names keep the original snake_case spelling.
+@derive(std.Json)
+pub struct UserSettings {
+    max_workers: Option<u64> = .None
+    limit: Option<u64> = .None
+    scan_timeout_secs: Option<u64> = .None
+    connect_timeout_secs: Option<u64> = .None
+    cooldown_secs: Option<u64> = .None
+    retry_count: Option<u32> = .None
+    stability_grace_secs: Option<u64> = .None
+}
+
+/// Explicitly-passed scan default values (only given flags set).
+pub struct ScanDefaults {
+    max_workers: Option<u64> = .None
+    limit: Option<u64> = .None
+    timeout_secs: Option<u64> = .None
+}
+
+/// Explicitly-passed connect default values.
+pub struct ConnectDefaults {
+    connect_timeout_secs: Option<u64> = .None
+    cooldown_secs: Option<u64> = .None
+    retry_count: Option<u32> = .None
+    stability_grace_secs: Option<u64> = .None
+}
+
+/// A `UserSettings` with nothing persisted.
+pub fn empty() -> UserSettings {
+    UserSettings {
+        max_workers: .None
+        limit: .None
+        scan_timeout_secs: .None
+        connect_timeout_secs: .None
+        cooldown_secs: .None
+        retry_count: .None
+        stability_grace_secs: .None
+    }
+}
+
+/// Load settings from the default config path; never fails.
+pub fn load() -> UserSettings needs { std.sys.Env, std.sys.Fs } {
+    let path = vmate_blood.core.paths.settings_path() catch { _ => { return empty() } }
+    load_from(path)
+}
+
+/// Load settings from an explicit path. Missing or unparsable => empty.
+pub fn load_from(path: str) -> UserSettings needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(path) catch { _ => { return empty() } }
+    try { std.json.decode<UserSettings>(raw)? } catch { _ => return empty() }
+}
+
+/// Save settings to the default config path.
+pub fn save(s: UserSettings) -> () needs { std.sys.Env, std.sys.Fs } fails { vmate_blood.core.paths.PathError, std.sys.IoError, std.json.Bad } {
+    save_to(s, vmate_blood.core.paths.settings_path()?)?
+}
+
+/// Save settings to an explicit path, creating parent directories, pretty
+/// JSON with the original's hint on write failure.
+pub fn save_to(s: UserSettings, path: str) -> () needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let parent = std.path.parent(path) catch { _ => { return () } }
+    std.sys.Fs.make_dir_all(parent)?
+    let raw = std.json.format_pretty(std.json.encode(s.clone()))?
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(raw))?
+}
+
+// --- resolvers: explicit -> persisted -> built-in default ------------------
+
+pub fn max_workers(s: UserSettings, explicit: Option<u64>) -> u64 {
+    match explicit {
+        .Some(v) => v
+        .None => match s.max_workers {
+            .Some(v) => v
+            .None => 64u64
+        }
+    }
+}
+
+pub fn limit(s: UserSettings, explicit: Option<u64>) -> u64 {
+    match explicit {
+        .Some(v) => v
+        .None => match s.limit {
+            .Some(v) => v
+            .None => 100u64
+        }
+    }
+}
+
+pub fn scan_timeout_secs(s: UserSettings, explicit: Option<u64>) -> u64 {
+    match explicit {
+        .Some(v) => v
+        .None => match s.scan_timeout_secs {
+            .Some(v) => v
+            .None => 15u64
+        }
+    }
+}
+
+pub fn connect_timeout_secs(s: UserSettings, explicit: Option<u64>) -> u64 {
+    match explicit {
+        .Some(v) => v
+        .None => match s.connect_timeout_secs {
+            .Some(v) => v
+            .None => 15u64
+        }
+    }
+}
+
+pub fn cooldown_secs(s: UserSettings, explicit: Option<u64>) -> u64 {
+    match explicit {
+        .Some(v) => v
+        .None => match s.cooldown_secs {
+            .Some(v) => v
+            .None => 30u64
+        }
+    }
+}
+
+pub fn retry_count(s: UserSettings, explicit: Option<u32>) -> u32 {
+    match explicit {
+        .Some(v) => v
+        .None => match s.retry_count {
+            .Some(v) => v
+            .None => 2u32
+        }
+    }
+}
+
+pub fn stability_grace_secs(s: UserSettings, explicit: Option<u64>) -> u64 {
+    match explicit {
+        .Some(v) => v
+        .None => match s.stability_grace_secs {
+            .Some(v) => v
+            .None => 5u64
+        }
+    }
+}
+
+/// Persist the explicitly-passed scan defaults; untouched fields keep value.
+pub fn persist_scan(mut s: UserSettings, values: ScanDefaults) {
+    match values.max_workers {
+        .Some(v) => { s.max_workers = .Some(v) }
+        .None => {}
+    }
+    match values.limit {
+        .Some(v) => { s.limit = .Some(v) }
+        .None => {}
+    }
+    match values.timeout_secs {
+        .Some(v) => { s.scan_timeout_secs = .Some(v) }
+        .None => {}
+    }
+}
+
+/// Persist the explicitly-passed connect defaults.
+pub fn persist_connect(mut s: UserSettings, values: ConnectDefaults) {
+    match values.connect_timeout_secs {
+        .Some(v) => { s.connect_timeout_secs = .Some(v) }
+        .None => {}
+    }
+    match values.cooldown_secs {
+        .Some(v) => { s.cooldown_secs = .Some(v) }
+        .None => {}
+    }
+    match values.retry_count {
+        .Some(v) => { s.retry_count = .Some(v) }
+        .None => {}
+    }
+    match values.stability_grace_secs {
+        .Some(v) => { s.stability_grace_secs = .Some(v) }
+        .None => {}
+    }
+}

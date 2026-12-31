@@ -1,0 +1,12 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/vmate_blood
+.ci-tmp/
+screenshots/
+/bin/

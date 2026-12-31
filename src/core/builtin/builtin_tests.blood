@@ -1,0 +1,65 @@
+/// Tests for `vmate_blood.core.builtin`: proto and provider parsing, the
+/// remote line split, config text assembly (header substituted, key block
+/// appended), the 277 VPN Gate remotes, and materialized path names.
+///
+/// Mirrors the Rust unit tests in `builtin/tests/mod.rs` and `mod.rs`.
+namespace vmate_blood.core.builtin
+
+test "builtin: proto and provider names" {
+    let udp = proto_from_name("udp") ?? Proto.Udp
+    assert proto_as_str(udp) == "udp"
+    let tcp = proto_from_name("tcp") ?? Proto.Udp
+    assert proto_as_str(tcp) == "tcp"
+    assert proto_from_name("quic").is_none()
+    let gate = provider_from_name("vpn-gate") ?? Provider.VpnGate
+    assert provider_name(gate) == "vpn-gate"
+    assert provider_from_name("nordvpn").is_none()
+}
+
+test "builtin: enumerate builds one config per remote" {
+    let all = enumerate(.VpnGate, .Udp)
+    assert all.len() == 277u64
+    assert VPN_GATE_REMOTES.len() == 277u64
+    let first = all.get(0)?
+    assert first.remote == "remote 2i6.opengw.net 443"
+}
+
+test "builtin: remote line parses host and port" {
+    let hp = remote_host_port("remote public-vpn-38.opengw.net 1195") ?? ("".clone(), "".clone())
+    assert hp.0 == "public-vpn-38.opengw.net"
+    assert hp.1 == "1195"
+    assert remote_host_port("remote host").is_none()
+    assert remote_host_port("remote host notaport").is_none()
+    assert remote_host_port("server host 1194").is_none()
+    assert remote_host_port("remote host 1194 extra").is_none()
+}
+
+test "builtin: build config substitutes header and appends key" {
+    let cfg = BuiltinConfig {
+        provider: Provider.VpnGate
+        remote: "remote example.net 1194".clone()
+        proto: Proto.Tcp
+    }
+    let text = build_config(cfg)
+    assert text.starts_with("dev tun\nproto tcp\nremote example.net 1194\n")
+    assert text.contains("data-ciphers AES-256-GCM")
+    assert text.contains("<ca>")
+    assert text.ends_with("</key>")
+    assert !text.contains("{proto}")
+    assert !text.contains("{remote}")
+}
+
+test "builtin: materialize writes generated file once" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        let cfg = BuiltinConfig {
+            provider: Provider.VpnGate
+            remote: "remote example.net 1194".clone()
+            proto: Proto.Udp
+        }
+        let dir = "/tmp/builtin-materialize"
+        let path = vmate_blood.core.builtin.storage.materialize(cfg.clone(), dir) ?? "".clone()
+        assert path.ends_with("/example.net-1194.ovpn")
+        let content = std.sys.Fs.read_text(path.clone()) ?? "".clone()
+        assert content == build_config(cfg)
+    }
+}

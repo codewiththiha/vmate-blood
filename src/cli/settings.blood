@@ -1,0 +1,56 @@
+/// Resolution of runtime settings from parsed CLI arguments, mirroring the
+/// Rust `vmate-cli/src/settings.rs`.
+///
+/// The filter error carries the original's hint text for two-letter country
+/// codes. An explicit `--db` path is `~`-expanded; otherwise the default
+/// database path (creating the config directory if needed) is used.
+namespace vmate_blood.cli.settings
+
+/// Effective configuration for a run.
+pub struct Settings {
+    db_path: str
+    openvpn_bin: str
+    killall_enabled: bool
+    no_elevate: bool
+    ipinfo_token: Option<str>
+    filter: vmate_blood.core.filter.CountryFilter
+    save_defaults: bool
+}
+
+/// Why settings could not be resolved from the CLI.
+pub enum SettingsError {
+    /// A `--filter` value is not a valid country code.
+    BadFilter { detail: str }
+    /// Path resolution (`~`, config dir, db dir) failed.
+    Path { detail: str }
+}
+
+/// Error text for `SettingsError`, matching the original messages.
+pub fn error_text(e: SettingsError) -> str {
+    match e {
+        .BadFilter { detail } => "invalid --filter value: $detail\nhint: country codes should be two letters, e.g. JP, KR, US, or UNKNOWN"
+        .Path { detail } => "$detail"
+    }
+}
+
+/// Build the effective settings from a parsed root command.
+pub fn from_cli(cli: vmate_blood.cli.args.Cli) -> Settings needs { std.sys.Env, std.sys.Fs } fails { SettingsError } {
+    let filter = vmate_blood.core.filter.from_args(cli.filter) catch { e => {
+        fail .BadFilter { detail: vmate_blood.core.country.error_text(e) }
+    } }
+
+    let db_path = match cli.db {
+        .Some(path) => vmate_blood.core.paths.expand(path) catch { _ => { fail .Path { detail: "cannot expand --db path".clone() } } }
+        .None => vmate_blood.core.paths.default_db_path() catch { _ => { fail .Path { detail: "cannot determine database path".clone() } } }
+    }
+
+    Settings {
+        db_path: db_path
+        openvpn_bin: cli.openvpn_bin.clone()
+        killall_enabled: cli.killall
+        no_elevate: cli.no_elevate
+        ipinfo_token: cli.ipinfo_token.clone()
+        filter: filter
+        save_defaults: cli.save_defaults
+    }
+}

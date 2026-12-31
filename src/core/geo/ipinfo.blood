@@ -1,0 +1,72 @@
+/// ipinfo.io lookup, mirroring `geo/ipinfo.rs`.
+///
+/// The request mirrors the original Go vmate-cli exactly:
+/// `GET https://api.ipinfo.io/lite/{ip}?token={token}` decoding only the
+/// `country_code` field from the response. The lite endpoint also returns a
+/// full `country` name; the decode struct must NOT also map `country` — the
+/// original's serde rejected such payloads as duplicate fields, and Blood's
+/// `std.json` likewise fails on a field given twice.
+namespace vmate_blood.core.geo.ipinfo
+
+/// Shared free-tier ipinfo.io token, taken verbatim from the original Go
+/// vmate-cli so country lookup works out of the box.
+///
+/// Every vmate-cli user who does not supply their own token uses this same
+/// token, so it is subject to the ipinfo.io free tier's rate limits and is
+/// not suitable for privacy-sensitive use: client IPs are sent to ipinfo.io
+/// whenever geo lookup falls back to it. Override with `--ipinfo-token` or
+/// the `IPINFO_TOKEN` environment variable.
+pub const DEFAULT_IPINFO_TOKEN: str = "44936a1f60206d"
+
+/// Response shape for `https://api.ipinfo.io/lite/{ip}`.
+///
+/// Only `country_code` is decoded — the same field the Go version read. The
+/// lite payload additionally carries `country` (the full name) and other
+/// fields, which are intentionally ignored as unknown keys.
+@derive(std.Json)
+pub struct IpInfoResponse {
+    country_code: Option<str> = .None
+}
+
+/// Extract the country from an ipinfo lite payload.
+///
+/// Kept separate from the HTTP call so the decode is unit-testable without
+/// a network: a lite payload with both `country_code` and `country` must
+/// decode, and any parse failure yields `.None`.
+pub fn parse_country(json_text: str) -> Option<vmate_blood.core.country.CountryCode> {
+    let body = try { std.json.decode<IpInfoResponse>(json_text)? } catch { _ => { return .None } }
+    let code = match body.country_code {
+        .Some(c) => c
+        .None => { return .None }
+    }
+    let parsed = vmate_blood.core.country.parse(code) catch { _ => { return .None } }
+    .Some(parsed)
+}
+
+/// Build the lookup URL for `ip` and `token`.
+pub fn lookup_url(ip: str, token: str) -> str {
+    "https://api.ipinfo.io/lite/$ip?token=$token".clone()
+}
+
+/// Look up the country for `ip` via ipinfo.io.
+///
+/// Returns `.None` on any failure (HTTP error, timeout, parse error) —
+/// callers degrade to `UNKNOWN` and keep going. Without a token this
+/// returns `.None` immediately rather than hitting a 403.
+pub fn lookup_country(ip: str, token: Option<str>) -> Option<vmate_blood.core.country.CountryCode> needs { http.Client, std.sys.Clock } {
+    let t = match token {
+        .Some(value) => value
+        .None => { return .None }
+    }
+    let url = lookup_url(ip, t)
+    let options = http.RequestOptions {
+        timeout: .Some(http.ClientTimeout { connect_ms: 5_000u64, headers_ms: 5_000u64, total_ms: 5_000u64, idle_ms: 5_000u64 })
+    }
+    let resp = http.Client.get(url, options) catch { _ => { return .None } }
+    if resp.status < 200u16 || resp.status >= 300u16 {
+        return .None
+    }
+    let bytes = http.ClientResponse.bytes(resp)
+    let text = std.bytes.to_str(bytes) catch { _ => { return .None } }
+    parse_country(text)
+}

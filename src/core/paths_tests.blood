@@ -1,0 +1,48 @@
+/// Tests for `vmate_blood.core.paths`: `~` expansion, the config dir
+/// fallbacks, builtin config path assembly, and the normalized
+/// `canonicalize_dir` with its `directory does not exist` error message.
+///
+/// Mirrors the Rust path tests where behaviour matches; the canonicalize
+/// symlink resolution is a documented divergence (normalize + lstat).
+namespace vmate_blood.core.paths
+
+/// A fixed environment with HOME set for path derivation.
+fn test_env() -> std.sys.EnvMap {
+    std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
+}
+
+test "paths: expand tilde path" {
+    provide { std.sys.Env.Fixed(test_env()) } {
+        let expanded = expand("~/x") ?? "".clone()
+        assert expanded == "/home/tester/x"
+        assert (expand("/tmp/y") ?? "".clone()) == "/tmp/y"
+        assert (expand("~") ?? "".clone()) == "/home/tester"
+    }
+}
+
+test "paths: builtin config path shape" {
+    provide { std.sys.Env.Fixed(test_env()) } {
+        let path = builtin_config_path("vpn-gate", "udp", "host.example", 1194u16) ?? "".clone()
+        assert path.ends_with("/builtin/vpn-gate/udp/host.example-1194.ovpn")
+        assert path.starts_with("/home/tester/.config/vmate-cli/")
+    }
+}
+
+test "paths: canonicalize dir normalizes existing tmp" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()) } {
+        std.sys.Fs.make_dir_all("/tmp") ?? std.test.fail_msg("make dir")
+        let dir = canonicalize_dir("/tmp//./") ?? "".clone()
+        assert dir == "/tmp"
+    }
+}
+
+test "paths: canonicalize dir missing fails with message" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()) } {
+        let r = try canonicalize_dir("/nope/missing")
+        let text = match r.err() {
+            .Some(e) => error_text(e)
+            .None => "unexpected ok".clone()
+        }
+        assert text == "directory does not exist: /nope/missing"
+    }
+}

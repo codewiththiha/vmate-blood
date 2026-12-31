@@ -1,0 +1,91 @@
+/// Country codes and their validation.
+///
+/// A `CountryCode` is a validated, uppercase two-letter code, or the special
+/// `UNKNOWN` sentinel for configs whose origin cannot be determined. Values
+/// are stored uppercase so matching is inherently case-insensitive.
+namespace vmate_blood.core.country
+
+/// A validated, uppercase two-letter country code or `UNKNOWN`.
+@derive(Eq)
+pub struct CountryCode {
+    code: str
+}
+
+/// Why a country code could not be parsed.
+pub enum CountryError {
+    /// The input was empty or only whitespace.
+    Empty
+    /// The normalised input is not two ASCII letters and not `UNKNOWN`.
+    Invalid { value: str }
+}
+
+/// The `UNKNOWN` sentinel text.
+const UNKNOWN_TEXT: str = "UNKNOWN"
+
+/// Normalise and validate `raw` into a `CountryCode`.
+///
+/// Order per the original: trim, uppercase, reject empty, accept `UNKNOWN`,
+/// then require exactly two ASCII alphabetic bytes.
+pub fn parse(raw: str) -> CountryCode fails { CountryError } {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        fail .Empty
+    }
+    let code = std.text.ascii_upper_str(trimmed)
+    if code == UNKNOWN_TEXT {
+        return CountryCode { code }
+    }
+    if code.len() != 2 || !is_letters(code) {
+        fail .Invalid { value: code }
+    }
+    CountryCode { code }
+}
+
+/// Recover a `CountryCode`, falling back to `UNKNOWN` — the port of the
+/// original `StoredConfig::country_code()`, used where stored data may
+/// predate validation.
+pub fn parse_or_unknown(raw: str) -> CountryCode {
+    try { parse(raw)? } catch { _ => CountryCode.unknown() }
+}
+
+/// Human-readable error text, matching the original `thiserror` messages.
+pub fn error_text(e: CountryError) -> str {
+    match e {
+        .Empty => "country code cannot be empty".clone()
+        .Invalid { value } => "invalid country code: \"$value\""
+    }
+}
+
+/// Whether `code` is two ASCII letters, read byte-wise.
+fn is_letters(code: str) -> bool {
+    let ok = true
+    for i in 0..code.len() {
+        let b = code.byte(i)
+        let upper = b >= 65u8 && b <= 90u8
+        let lower = b >= 97u8 && b <= 122u8
+        if !upper && !lower {
+            ok = false
+        }
+    }
+    ok
+}
+
+/// The `UNKNOWN` sentinel.
+pub fn CountryCode.unknown() -> CountryCode {
+    CountryCode { code: UNKNOWN_TEXT }
+}
+
+/// The normalised uppercase text of `c` (cloned out for storage).
+pub fn text(c: CountryCode) -> str {
+    c.code.clone()
+}
+
+/// The normalised text as a zero-copy view of `c`.
+pub fn text_view(c: CountryCode) -> view str from { c } {
+    c.code
+}
+
+/// Whether `c` is the `UNKNOWN` sentinel.
+pub fn is_unknown(c: CountryCode) -> bool {
+    c.code == UNKNOWN_TEXT
+}

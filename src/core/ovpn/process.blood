@@ -1,0 +1,181 @@
+/// Launching and monitoring OpenVPN processes, mirroring `ovpn/process.rs`.
+///
+/// The monitor is a pure state machine: `feed_line` decides what one output
+/// line means (local failure first, then the keyword monitor), and the
+/// drivers decide when the stream, clock or cancellation ends the watch.
+/// Keeping the verdict pure lets tests script line streams; the real pipe
+/// reader lives with the process layer and feeds it the same way.
+namespace vmate_blood.core.ovpn.process
+
+/// Probe handshakes without creating an interface or installing routes.
+pub fn test_args(config_path: str) -> Vec<str> {
+    let args = Vec.new<str>()
+    args.push("--config".clone())
+    args.push(config_path.clone())
+    args.push("--dev".clone())
+    args.push("null".clone())
+    args.push("--route-nopull".clone())
+    args.push("--script-security".clone())
+    args.push("0".clone())
+    args.push("--route-noexec".clone())
+    args.push("--ifconfig-noexec".clone())
+    args.push("--nobind".clone())
+    args.push("--auth-nocache".clone())
+    args
+}
+
+/// Arguments used for a real connection.
+pub fn connect_args(config_path: str) -> Vec<str> {
+    let args = Vec.new<str>()
+    args.push("--config".clone())
+    args.push(config_path.clone())
+    args
+}
+
+/// Recursively collect `.ovpn` files under `dir` (links not followed),
+/// matched case-insensitively on the extension and sorted for determinism.
+pub fn discover_configs(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out = Vec.new<str>()
+    walk_dir(dir, mut out)
+    out.sort()
+    out
+}
+
+/// Walk `dir` appending matching config paths to `out`.
+fn walk_dir(dir: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch { _ => { return } }
+    for entry in entries {
+        let full = std.path.join(dir, entry.name.clone())
+        match entry.kind {
+            .Dir => { walk_dir(full, mut out) }
+            .File => {
+                if is_ovpn_name(full) {
+                    out.push(full)
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether the path's final name ends with `.ovpn`, ignoring case.
+pub fn is_ovpn_name(path: str) -> bool {
+    let lowered = std.text.ascii_lower_str(path)
+    lowered.ends_with(".ovpn")
+}
+
+/// What one output line means to the monitor.
+@derive(Eq)
+pub enum LineVerdict {
+    /// Nothing decisive yet; keep reading.
+    Continue
+    /// The tunnel came up.
+    Success
+    /// A local setup problem; carries the matched line text.
+    LocalError { reason: str }
+    /// An error keyword ended the attempt; carries the keyword.
+    Error { keyword: str }
+    /// OpenVPN is pausing before a restart.
+    RestartPause
+}
+
+/// Classify one output line: local failures win, then the keyword monitor.
+pub fn feed_line(line: str) -> LineVerdict {
+    match vmate_blood.core.ovpn.monitor.local_failure(line) {
+        .Some(reason) => { return .LocalError { reason: reason.clone() } }
+        .None => {}
+    }
+    match vmate_blood.core.ovpn.monitor.classify_line(line) {
+        .Success => .Success
+        .Error { keyword } => .Error { keyword: keyword.clone() }
+        .RestartPause => .RestartPause
+        .Info => .Continue
+    }
+}
+
+/// The outcome of watching a short-lived test connection.
+@derive(Eq)
+pub enum MonitorOutcome {
+    /// A local setup problem; carries the matched line text.
+    LocalError { reason: str }
+    /// The tunnel came up.
+    Success
+    /// An error keyword ended the attempt; carries the keyword.
+    Error { keyword: str }
+    /// OpenVPN is pausing before a restart.
+    RestartPause
+    /// The timeout elapsed first.
+    TimedOut
+    /// Cancellation was requested first.
+    Cancelled
+    /// The process closed its output first.
+    Exited
+}
+
+/// The outcome of the handshake phase of a real connection.
+@derive(Eq)
+pub enum ConnectOutcome {
+    LocalError { reason: str }
+    Connected
+    Error { keyword: str }
+    RestartPause
+    TimedOut
+    Exited
+    Cancelled
+    /// The user asked to move on while the handshake was in progress.
+    Next
+}
+
+/// The verdict after feeding `line` to a test monitor, as an outcome when
+/// it ends the watch or `.None` when reading should continue.
+pub fn test_outcome_of(line: str) -> Option<MonitorOutcome> {
+    match feed_line(line) {
+        .Continue => .None
+        .Success => .Some(.Success)
+        .LocalError { reason } => .Some(.LocalError { reason: reason })
+        .Error { keyword } => .Some(.Error { keyword: keyword })
+        .RestartPause => .Some(.RestartPause)
+    }
+}
+
+/// The verdict after feeding `line` to a connect monitor.
+pub fn connect_outcome_of(line: str) -> Option<ConnectOutcome> {
+    match feed_line(line) {
+        .Continue => .None
+        .Success => .Some(.Connected)
+        .LocalError { reason } => .Some(.LocalError { reason: reason })
+        .Error { keyword } => .Some(.Error { keyword: keyword })
+        .RestartPause => .Some(.RestartPause)
+    }
+}
+
+/// Drive the test monitor over a finite script of lines (tests and the
+/// pipe reader's non-blocking path share this shape).
+pub fn monitor_collected(lines: Vec<str>) -> MonitorOutcome {
+    for line in lines {
+        match test_outcome_of(line) {
+            .Some(outcome) => { return outcome }
+            .None => {}
+        }
+    }
+    .Exited
+}
+
+/// Map a connect-side verdict onto the handshake outcome, applying the
+/// user-requested exits at the same points the original `select!` did.
+pub fn connect_outcome_with_user(
+    line: Option<str>,
+    next_requested: bool,
+    quit_requested: bool,
+) -> Option<ConnectOutcome> {
+    if quit_requested {
+        return .Some(.Cancelled)
+    }
+    if next_requested {
+        return .Some(.Next)
+    }
+    match line {
+        .Some(text) => connect_outcome_of(text)
+        .None => .Some(.Exited)
+    }
+}

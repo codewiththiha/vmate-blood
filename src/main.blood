@@ -1,0 +1,18 @@
+/// `vmate-blood` entry point: the command-line front end.
+///
+/// The binary dispatches to the `vmate_blood.cli` command modules; this file
+/// only wires `main` so the package has a single entry as declared in
+/// `package.blood`.
+namespace vmate_blood
+
+pub fn greet() -> str {
+    "vmate-blood is alive\n"
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(greet())?
+}
+
+test "greets" {
+    assert greet() == "vmate-blood is alive\n"
+}

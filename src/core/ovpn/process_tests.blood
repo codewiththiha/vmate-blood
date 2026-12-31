@@ -1,0 +1,113 @@
+/// Tests for `vmate_blood.core.ovpn.process`: the probe and connect arg
+/// vectors, `.ovpn` discovery ordering, and the monitor verdict state
+/// machine driven by scripted lines (success, keyword, local failure, exit)
+/// plus the connect outcome mapping for next and quit requests.
+///
+/// Mirrors the Rust tests in `ovpn/process.rs` and `process/tests.rs`.
+namespace vmate_blood.core.ovpn.process
+
+test "process: test args include safety flags" {
+    let args = test_args("/tmp/a.ovpn")
+    let flag_a = "--route-noexec".clone()
+    let flag_b = "--ifconfig-noexec".clone()
+    let flag_c = "--nobind".clone()
+    let flag_d = "--auth-nocache".clone()
+    let flag_e = "/tmp/a.ovpn".clone()
+    let has_a = args.contains(flag_a)
+    let has_b = args.contains(flag_b)
+    let has_c = args.contains(flag_c)
+    let has_d = args.contains(flag_d)
+    let has_e = args.contains(flag_e)
+    assert has_a
+    assert has_b
+    assert has_c
+    assert has_d
+    assert has_e
+}
+
+test "process: connect args are config only" {
+    let args = connect_args("/tmp/b.ovpn")
+    assert args.len() == 2u64
+    assert args[0] == "--config"
+    assert args[1] == "/tmp/b.ovpn"
+}
+
+test "process: monitor success" {
+    let lines = Vec.new<str>()
+    lines.push("note".clone())
+    lines.push("Initialization Sequence Completed".clone())
+    let out = monitor_collected(lines)
+    assert out == .Success
+}
+
+test "process: monitor error keyword" {
+    let lines = Vec.new<str>()
+    lines.push("AUTH_FAILED".clone())
+    let out = monitor_collected(lines)
+    let matched = match out {
+        .Error { keyword } => keyword == "AUTH_FAILED"
+        _ => false
+    }
+    assert matched
+}
+
+test "process: monitor local failure wins" {
+    let lines = Vec.new<str>()
+    lines.push("Options error: bad".clone())
+    let out = monitor_collected(lines)
+    let matched = match out {
+        .LocalError { reason } => reason.contains("Options error")
+        _ => false
+    }
+    assert matched
+}
+
+test "process: monitor restart pause" {
+    let lines = Vec.new<str>()
+    lines.push("Restart pause, 5 second(s)".clone())
+    let out = monitor_collected(lines)
+    assert out == .RestartPause
+}
+
+test "process: monitor exited when stream closes" {
+    let lines = Vec.new<str>()
+    lines.push("anything".clone())
+    let out = monitor_collected(lines)
+    assert out == .Exited
+}
+
+test "process: connect outcome maps success" {
+    let got = connect_outcome_with_user(.Some("Initialization Sequence Completed".clone()), false, false)
+    let matched = match got {
+        .Some(.Connected) => true
+        _ => false
+    }
+    assert matched
+}
+
+test "process: connect quit wins over line" {
+    let got = connect_outcome_with_user(.Some("Initialization Sequence Completed".clone()), false, true)
+    let matched = match got {
+        .Some(.Cancelled) => true
+        _ => false
+    }
+    assert matched
+}
+
+test "process: connect next wins over line" {
+    let got = connect_outcome_with_user(.Some("note".clone()), true, false)
+    let matched = match got {
+        .Some(.Next) => true
+        _ => false
+    }
+    assert matched
+}
+
+test "process: connect exit on closed stream" {
+    let got = connect_outcome_with_user(.None, false, false)
+    let matched = match got {
+        .Some(.Exited) => true
+        _ => false
+    }
+    assert matched
+}

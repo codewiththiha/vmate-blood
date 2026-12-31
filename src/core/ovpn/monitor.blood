@@ -1,0 +1,65 @@
+/// Classification of OpenVPN output lines.
+///
+/// Priority per the original: `Initialization Sequence Completed` wins over
+/// everything (some versions print "process exiting" inside the banner),
+/// then `Restart pause`, then the error keyword list, else plain info.
+namespace vmate_blood.core.ovpn.monitor
+
+/// What a single OpenVPN log line means for the state machine.
+@derive(Eq)
+pub enum VpnLineClass {
+    /// `Initialization Sequence Completed` — the tunnel is up.
+    Success
+    /// One of the error keywords matched; carries the matched keyword.
+    Error { keyword: str }
+    /// OpenVPN is pausing before a restart.
+    RestartPause
+    /// Anything else.
+    Info
+}
+
+/// Classify a single log line (trimmed before matching).
+pub fn classify_line(line: str) -> VpnLineClass {
+    let trimmed = line.trim()
+    if trimmed.contains("Initialization Sequence Completed") {
+        return .Success
+    }
+    if trimmed.contains("Restart pause") {
+        return .RestartPause
+    }
+    for keyword in vmate_blood.core.ovpn.keywords.ERROR_KEYWORDS {
+        if trimmed.contains(keyword) {
+            return .Error { keyword: keyword.clone() }
+        }
+    }
+    .Info
+}
+
+/// Identify local setup failures that must not consume a relay retry budget.
+///
+/// Returns `Some(line)` — here the matched text — when `line` reports a local
+/// setup problem. `[PUSH-OPTIONS]` lines never count: they echo server-pushed
+/// options that merely mention the same words.
+pub fn local_failure(line: str) -> Option<str> {
+    if line.contains("[PUSH-OPTIONS]") {
+        return .None
+    }
+    let markers = LOCAL_FAILURE_MARKERS
+    for marker in markers {
+        if line.contains(marker) {
+            return .Some(line.clone())
+        }
+    }
+    .None
+}
+
+/// Local failure markers, in the original check order.
+const LOCAL_FAILURE_MARKERS: [str; 7] = [
+    "Options error:",
+    "Cannot open TUN/TAP dev",
+    "Cannot open tun/tap dev",
+    "TUNSETIFF failed",
+    "Operation not permitted",
+    "Permission denied",
+    "Too many open files",
+]

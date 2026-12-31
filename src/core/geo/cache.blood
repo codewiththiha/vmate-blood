@@ -1,0 +1,29 @@
+/// In-memory IP -> country memoization layered over the SQLite cache,
+/// mirroring `geo/cache.rs`.
+///
+/// A small per-session cache that avoids re-hitting SQLite (and the network)
+/// for the same IP within one scan.
+namespace vmate_blood.core.geo.cache
+
+/// A per-session map from IP text to a country code.
+pub struct GeoMemo {
+    entries: std.Map<str, vmate_blood.core.country.CountryCode>
+}
+
+/// An empty memo.
+pub fn new() -> GeoMemo {
+    GeoMemo { entries: std.Map.new<str, vmate_blood.core.country.CountryCode>() }
+}
+
+/// The memoized country for `ip`, when present.
+pub fn get_view(memo: GeoMemo, ip: str) -> Option<vmate_blood.core.country.CountryCode> {
+    match std.Map.get_view(memo.entries, ip) {
+        .Some(c) => .Some(c.to_owned())
+        .None => .None
+    }
+}
+
+/// Record `country` for `ip`, replacing any earlier entry.
+pub fn set(mut memo: GeoMemo, ip: str, country: vmate_blood.core.country.CountryCode) {
+    std.Map.insert(mut memo.entries, ip.clone(), country.clone())
+}

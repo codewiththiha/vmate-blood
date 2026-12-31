@@ -1,0 +1,62 @@
+/// Tests for `vmate_blood.core.scan`: descriptor-budget concurrency caps
+/// and the final report (match sorting by path, saved_to_db flag, filter
+/// display), mirroring `scan/resources.rs` and `scan/report.rs`.
+///
+/// The concurrent scan loop itself lands with the process layer (P06); the
+/// pure pieces are covered here so regressions surface early.
+namespace vmate_blood.core.scan
+
+test "scan: descriptor budget leaves headroom" {
+    assert vmate_blood.core.scan.resources.descriptor_budget(1024u64) == 149u64
+    assert vmate_blood.core.scan.resources.descriptor_budget(64u64) == 1u64
+    assert vmate_blood.core.scan.resources.descriptor_budget(8192u64) >= 500u64
+}
+
+test "scan: workers clamp to budget" {
+    assert vmate_blood.core.scan.resources.cap_workers(0u64, 1024u64) == 1u64
+    assert vmate_blood.core.scan.resources.cap_workers(10u64, 1024u64) == 10u64
+    assert vmate_blood.core.scan.resources.cap_workers(500u64, 1024u64) == 149u64
+}
+
+test "scan: report sorts matches by path" {
+    let filter = vmate_blood.core.filter.new()
+    let options = vmate_blood.core.scan.report.ScanOptions {
+        dir: "/tmp".clone()
+        limit: 5u64
+        timeout_ms: 15000u64
+        workers: 4u64
+        modify: false
+        backup: false
+        no_save: false
+        filter: filter
+    }
+    let jp = vmate_blood.core.country.parse("JP") ?? vmate_blood.core.country.CountryCode.unknown()
+    let items = Vec.new<vmate_blood.core.scan.report.ScanMatch>()
+    items.push(vmate_blood.core.scan.report.ScanMatch { path: "/tmp/b.ovpn".clone(), country: jp.clone() })
+    items.push(vmate_blood.core.scan.report.ScanMatch { path: "/tmp/a.ovpn".clone(), country: jp.clone() })
+    let report = vmate_blood.core.scan.report.finish_report(options, 3u64, 2u64, 2u64, items)
+    assert report.matched == 2u64
+    assert report.scanned == 3u64
+    assert report.saved_to_db
+    assert report.filter == "ALL"
+    let first = report.matched_configs.get(0)?
+    assert first.path == "/tmp/a.ovpn"
+}
+
+test "scan: report keeps no_save flag" {
+    let filter = vmate_blood.core.filter.new()
+    let options = vmate_blood.core.scan.report.ScanOptions {
+        dir: "/tmp".clone()
+        limit: 5u64
+        timeout_ms: 15000u64
+        workers: 4u64
+        modify: false
+        backup: false
+        no_save: true
+        filter: filter
+    }
+    let items = Vec.new<vmate_blood.core.scan.report.ScanMatch>()
+    let report = vmate_blood.core.scan.report.finish_report(options, 0u64, 0u64, 0u64, items)
+    assert !report.saved_to_db
+    assert report.matched == 0u64
+}

@@ -1,0 +1,51 @@
+/// Tests for `vmate_blood.core.filter`: argument parsing, case-insensitive
+/// matching, duplicate handling and display sorting.
+///
+/// Mirrors the original Rust unit tests in `filter.rs` one-for-one.
+/// Tests for `vmate_blood.core.filter` (port of `filter.rs` tests).
+namespace vmate_blood.core.filter
+
+fn of(values: Vec<str>) -> CountryFilter {
+    from_args(values) ?? new()
+}
+
+test "filter: is case-insensitive" {
+    let f = of(["jp,kr"])
+    assert matches(f, "JP")
+    assert matches(f, "jp")
+    assert matches(f, "KR")
+    assert !matches(f, "US")
+}
+
+test "filter: empty matches everything" {
+    let f = new()
+    assert is_empty(f)
+    assert matches(f, "JP")
+    assert matches(f, "ZZ")
+    assert matches(f, "")
+}
+
+test "filter: repeated and comma values combine" {
+    let f = of(["jp,kr", " us "])
+    assert matches(f, "JP")
+    assert matches(f, "KR")
+    assert matches(f, "US")
+}
+
+test "filter: rejects invalid values" {
+    let r: Result<CountryFilter, vmate_blood.core.country.CountryError> = try from_args(["JPX"])
+    assert r.is_err()
+}
+
+test "filter: ignores empty segments" {
+    let f = of(["jp,,kr"])
+    assert matches(f, "JP")
+    assert matches(f, "KR")
+    assert len(f) == 2
+}
+
+test "filter: display is sorted" {
+    let f = of(["kr,jp"])
+    assert display(f) == "JP, KR"
+    assert display(new()) == "ALL"
+}

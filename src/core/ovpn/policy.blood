@@ -1,0 +1,147 @@
+/// Reject config directives that escape supervised process ownership.
+///
+/// Includes, plugins and process/output redirection are rejected, not
+/// expanded. This conservative check is not a sandbox for hostile OpenVPN
+/// input, matching the original's contract.
+namespace vmate_blood.core.ovpn.policy
+
+/// Why a config was rejected.
+pub enum PolicyError {
+    /// The config could not be read.
+    Io { path: str }
+    /// A directive name with quotes or escapes, unsupported.
+    Quoted { line: u64 }
+    /// A rejected directive; carries the directive and 1-based line number.
+    Unsupported { directive: str, line: u64 }
+}
+
+/// Error text for `PolicyError`, matching original message shapes.
+pub fn error_text(e: PolicyError) -> str {
+    match e {
+        .Io { path } => "cannot read config $path"
+        .Quoted { line } => "quoted or escaped directive names are unsupported on line $line"
+        .Unsupported { directive, line } => "unsupported supervised config directive '$directive' on line $line"
+    }
+}
+
+/// Directives rejected for every run: they escape supervision.
+const SUPERVISED: [str; 12] = [
+    "config",
+    "daemon",
+    "log",
+    "log-append",
+    "syslog",
+    "plugin",
+    "writepid",
+    "status",
+    "management",
+    "management-client",
+    "chroot",
+    "cd",
+]
+
+/// Directives rejected only for isolated probe runs (`--dev null` probes).
+const PROBE_ONLY: [str; 13] = [
+    "dev-type",
+    "dev-node",
+    "up",
+    "down",
+    "route-up",
+    "route-pre-down",
+    "ipchange",
+    "tls-verify",
+    "auth-user-pass-verify",
+    "client-connect",
+    "client-disconnect",
+    "learn-address",
+    "iproute",
+]
+
+/// Validate the config at `path`; `probe` adds the probe-only rejections.
+pub fn validate(path: str, probe: bool) -> () needs { std.sys.Fs } fails { PolicyError } {
+    let content = std.sys.Fs.read_text(path) catch { _ => { fail .Io { path: path.clone() } } }
+    validate_content(content, probe)?
+}
+
+/// Validate config `content`; `probe` adds the probe-only rejections.
+pub fn validate_content(content: str, probe: bool) -> () fails { PolicyError } {
+    let index: u64 = 0
+    for raw in content.lines() {
+        index = index + 1
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") || line.starts_with(";") {
+            continue
+        }
+        let first = first_word(raw)
+        if contains_quote_or_escape(first) {
+            fail .Quoted { line: index }
+        }
+        let directive = normalise_directive(first)
+        if contains_supervised(directive) || (probe && contains_probe_only(directive)) {
+            fail .Unsupported { directive: directive.clone(), line: index }
+        }
+    }
+}
+
+/// First whitespace-delimited word of `line`, or "" when blank.
+fn first_word(line: str) -> str {
+    let parts = std.text.split_whitespace(line)
+    if parts.len() > 0 {
+        return parts[0].clone()
+    }
+    "".clone()
+}
+
+/// The directive name as compared: leading `--` dropped, outer quotes cut.
+fn normalise_directive(word: str) -> str {
+    let d = word.clone()
+    if d.starts_with("--") {
+        d = d[2..d.len()].clone()
+    }
+    while d.len() > 0 && (d.byte(0) == 39u8 || d.byte(0) == 34u8) {
+        d = d[1..d.len()].clone()
+    }
+    while d.len() > 0 {
+        let last = d.byte(d.len() - 1)
+        if last == 39u8 || last == 34u8 {
+            d = d[0..d.len() - 1].clone()
+        } else {
+            break
+        }
+    }
+    d.clone()
+}
+
+/// Whether `s` contains a backslash, single quote, or double quote.
+fn contains_quote_or_escape(s: str) -> bool {
+    let hit = false
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 92u8 || b == 39u8 || b == 34u8 {
+            hit = true
+        }
+    }
+    hit
+}
+
+/// Whether `needle` is one of the always-rejected directives.
+fn contains_supervised(needle: str) -> bool {
+    let hit = false
+    for item in SUPERVISED {
+        if item == needle {
+            hit = true
+        }
+    }
+    hit
+}
+
+/// Whether `needle` is one of the probe-only rejected directives.
+fn contains_probe_only(needle: str) -> bool {
+    let hit = false
+    for item in PROBE_ONLY {
+        if item == needle {
+            hit = true
+        }
+    }
+    hit
+}

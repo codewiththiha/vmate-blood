@@ -1,0 +1,131 @@
+/// Path helpers: `~` expansion, default config paths, storage ownership.
+///
+/// Divergence from the original (documented improvement): the original
+/// re-derived the invoking user's config directory from `SUDO_UID` +
+/// `getpwuid` because Linux `sudo` resets `HOME` to `/root`. This port carries
+/// `HOME`/`XDG_CONFIG_HOME` across `sudo` explicitly (same carried-environment
+/// list the original already re-exports), so `config_dir` reads the
+/// environment directly and both halves of an elevated run agree.
+namespace vmate_blood.core.paths
+
+/// Why a path could not be resolved.
+pub enum PathError {
+    /// No home directory in the environment.
+    NoHome
+    /// `~` was requested but the environment supplied no home.
+    TildeNoHome
+    /// The directory to canonicalize does not exist (or is not a dir).
+    NotADirectory { path: str }
+}
+
+/// Error text for a `PathError`.
+pub fn error_text(e: PathError) -> str {
+    match e {
+        .NoHome => "cannot determine config directory".clone()
+        .TildeNoHome => "cannot expand `~`: no home directory in the environment".clone()
+        .NotADirectory { path } => "directory does not exist: $path"
+    }
+}
+
+/// Expand a leading `~` to the current user's home directory.
+///
+/// `~` and `~/...` expand; any other form is returned unchanged.
+pub fn expand(raw: str) -> str needs { std.sys.Env } fails { PathError } {
+    if raw == "~" {
+        match std.sys.home_dir() {
+            .Some(home) => return home
+            .None => fail .TildeNoHome
+        }
+    }
+    if raw.starts_with("~/") {
+        match std.sys.home_dir() {
+            .Some(home) => {
+                let rest = raw[2..raw.len()].clone()
+                return std.path.join(home, rest)
+            }
+            .None => fail .TildeNoHome
+        }
+    }
+    raw.clone()
+}
+
+/// The user configuration directory (`$XDG_CONFIG_HOME/vmate-cli` or
+/// `~/.config/vmate-cli`).
+pub fn config_dir() -> str needs { std.sys.Env } fails { PathError } {
+    match std.sys.Env.var_non_empty("XDG_CONFIG_HOME") {
+        .Some(base) => std.path.join(base, "vmate-cli")
+        .None => {
+            let home = match std.sys.home_dir() {
+                .Some(h) => h
+                .None => fail .NoHome
+            }
+            std.path.join(home, ".config/vmate-cli")
+        }
+    }
+}
+
+/// The directory materialized built-in configs live under.
+pub fn builtin_dir() -> str needs { std.sys.Env } fails { PathError } {
+    std.path.join(config_dir()?, "builtin")
+}
+
+/// The default SQLite database path, creating the config directory if needed.
+pub fn default_db_path() -> str needs { std.sys.Env, std.sys.Fs } fails { PathError, std.sys.IoError } {
+    let dir = config_dir()?
+    if !(std.sys.Fs.exists(dir)?) {
+        std.sys.Fs.make_dir_all(dir)?
+    }
+    std.path.join(dir, "vmate.db")
+}
+
+/// The settings file path (`<config>/settings.json`).
+pub fn settings_path() -> str needs { std.sys.Env } fails { PathError } {
+    std.path.join(config_dir()?, "settings.json")
+}
+
+/// The materialized path of a built-in config:
+/// `<config>/builtin/<provider>/<proto>/<host>-<port>.ovpn`.
+pub fn builtin_config_path(
+    provider: str,
+    proto: str,
+    host: str,
+    port: u16,
+) -> str needs { std.sys.Env } fails { PathError } {
+    let base = builtin_dir()?
+    let name = host.clone()
+    name.push("-")
+    std.text.push_u64(mut name, port.to_u64())
+    name.push(".ovpn")
+    let dir1 = std.path.join(base, provider)
+    let dir2 = std.path.join(dir1, proto)
+    std.path.join(dir2, name)
+}
+
+/// Whether the current process runs as uid 0.
+pub fn is_root() -> bool {
+    match std.os.current_euid() {
+        .Some(uid) => uid == 0u32
+        .None => false
+    }
+}
+
+/// The home directory text, when the environment supplies one.
+pub fn home() -> Option<str> needs { std.sys.Env } {
+    std.sys.home_dir()
+}
+
+/// Expand `~`, then resolve `path` to a normalized absolute directory.
+///
+/// Divergence from the original: `std.fs.canonicalize` has no Blood
+/// counterpart, so this normalises lexically and verifies the target is a
+/// directory instead of resolving symlinks. A missing directory fails with
+/// the original's `directory does not exist: {path}` message.
+pub fn canonicalize_dir(path: str) -> str needs { std.sys.Env, std.sys.Fs } fails { PathError } {
+    let expanded = expand(path)?
+    let normalized = std.path.normalize(expanded)
+    let stat = std.sys.Fs.lstat(normalized) catch { _ => fail .NotADirectory { path: normalized.clone() } }
+    match stat.kind {
+        .Dir => normalized
+        _ => fail .NotADirectory { path: normalized }
+    }
+}

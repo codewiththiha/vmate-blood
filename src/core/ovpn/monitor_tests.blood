@@ -1,0 +1,48 @@
+/// Tests for `vmate_blood.core.ovpn.monitor`: line classification priority
+/// (success beats error keywords), restart-pause detection, keyword coverage,
+/// and the local-failure markers that must not consume a retry budget.
+///
+/// Mirrors the original Rust unit tests in `ovpn/monitor.rs`.
+namespace vmate_blood.core.ovpn.monitor
+
+test "monitor: recognizes success" {
+    assert classify_line("Initialization Sequence Completed") == .Success
+    assert classify_line("  Initialization Sequence Completed  ") == .Success
+}
+
+test "monitor: recognizes restart pause" {
+    assert classify_line("Restart pause, 5 second(s)") == .RestartPause
+}
+
+test "monitor: recognizes every error keyword" {
+    let keywords = vmate_blood.core.ovpn.keywords.ERROR_KEYWORDS
+    for keyword in keywords {
+        let line = "error: $keyword"
+        let matched = match classify_line(line) {
+            .Error { keyword: k } => k == keyword
+            _ => false
+        }
+        assert matched
+    }
+}
+
+test "monitor: treats other lines as info" {
+    assert classify_line("Initial packet from ...") == .Info
+    assert classify_line("") == .Info
+    assert classify_line("   ") == .Info
+}
+
+test "monitor: success wins over error keywords" {
+    assert classify_line("Initialization Sequence Completed (process exiting)") == .Success
+}
+
+test "monitor: local failure keeps relay history" {
+    let hit = local_failure("Options error: --up failed")
+    assert hit.is_some()
+    let tun = local_failure("Cannot open TUN/TAP dev /dev/net/tun")
+    assert tun.is_some()
+    let quiet = local_failure("Initialization Sequence Completed")
+    assert quiet.is_none()
+    let pushed = local_failure("[PUSH-OPTIONS] Permission denied")
+    assert pushed.is_none()
+}

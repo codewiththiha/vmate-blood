@@ -1,0 +1,84 @@
+/// Scan options, progress reporting and the final report, mirroring
+/// `scan/report.rs`.
+///
+/// The report text lines are CLI concerns (P07); this module keeps the
+/// data shapes and the summary helpers only. Progress callbacks live in
+/// the CLI layer too, so the core stays free of stdio.
+namespace vmate_blood.core.scan.report
+
+/// A successful config that matched the country filter.
+pub struct ScanMatch {
+    path: str
+    country: vmate_blood.core.country.CountryCode
+}
+
+/// Everything a scan needs to know.
+pub struct ScanOptions {
+    dir: str
+    /// Max number of *filtered matches* to collect.
+    limit: u64
+    timeout_ms: u64
+    workers: u64
+    modify: bool
+    backup: bool
+    no_save: bool
+    filter: vmate_blood.core.filter.CountryFilter
+}
+
+/// Aggregated results of a scan.
+pub struct ScanReport {
+    scanned: u64
+    tested: u64
+    success: u64
+    matched: u64
+    matched_configs: Vec<ScanMatch>
+    saved_to_db: bool
+    filter: str
+}
+
+/// Build the report from final counts, sorting matches by path.
+pub fn finish_report(
+    options: ScanOptions,
+    total: u64,
+    tested: u64,
+    success: u64,
+    matched_configs: Vec<ScanMatch>,
+) -> ScanReport {
+    let sorted = sort_by_path(matched_configs)
+    ScanReport {
+        scanned: total
+        tested: tested
+        success: success
+        matched: sorted.len()
+        matched_configs: sorted
+        saved_to_db: !options.no_save
+        filter: vmate_blood.core.filter.display(options.filter)
+    }
+}
+
+/// Insertion sort of matches by path, rebuilt into a fresh vector.
+fn sort_by_path(items: Vec<ScanMatch>) -> Vec<ScanMatch> {
+    let out = Vec.new<ScanMatch>()
+    for item in items {
+        out = insert_sorted(out, item)
+    }
+    out
+}
+
+/// A copy of `list` with `item` placed after every entry whose path sorts
+/// before it (stable, ascending).
+fn insert_sorted(list: Vec<ScanMatch>, item: ScanMatch) -> Vec<ScanMatch> {
+    let next = Vec.new<ScanMatch>()
+    let placed = false
+    for existing in list {
+        if !placed && item.path < existing.path {
+            next.push(item.clone())
+            placed = true
+        }
+        next.push(existing.clone())
+    }
+    if !placed {
+        next.push(item.clone())
+    }
+    next
+}

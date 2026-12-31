@@ -1,0 +1,76 @@
+/// Materialize generated configs without rewriting matching read-only
+/// files, mirroring `builtin/storage.rs`.
+///
+/// A file whose bytes already match the generated content is kept; stale
+/// content is atomically replaced. Symlinks are refused at the target and
+/// at every generated ancestor directory under the builtin root.
+namespace vmate_blood.core.builtin.storage
+
+/// Materialize `cfg` into `dir`, returning the written path.
+pub fn materialize(cfg: vmate_blood.core.builtin.BuiltinConfig, dir: str) -> str needs { std.sys.Fs, std.sys.Env } fails { StoreError } {
+    let hp = match vmate_blood.core.builtin.host_port(cfg.clone()) {
+        .Some(p) => p
+        .None => fail .BadRemote { remote: cfg.remote.clone() }
+    }
+    std.sys.Fs.make_dir_all(dir) catch { _ => fail .CannotCreateDir { dir: dir.clone() } }
+    let path = std.path.join(dir, "${hp.0}-${hp.1}.ovpn")
+    repair_generated_directories(dir)?
+    reject_symlink(path)?
+    let content = vmate_blood.core.builtin.build_config(cfg)
+    let existing = std.sys.Fs.read(path) catch { _ => std.bytes.of_str("") }
+    let wanted = std.bytes.of_str(content)
+    let same = std.bytes.cmp(existing.view_of(), wanted.view_of()) == .Equal
+    if same {
+        return path
+    }
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(content)) catch { _ => fail .CannotWrite { path: path.clone(), dir: dir.clone() } }
+    path
+}
+
+/// Refuse symlinks along the generated directories under the builtin root.
+fn repair_generated_directories(dir: str) -> () needs { std.sys.Fs, std.sys.Env } fails { StoreError } {
+    let root = vmate_blood.core.paths.builtin_dir() catch { _ => { return } }
+    if !dir.starts_with(root) {
+        return
+    }
+    let current = dir.clone()
+    while current.starts_with(root) {
+        reject_symlink(current.clone())?
+        let parent = std.path.parent(current) catch { _ => { return } }
+        if parent == current {
+            return
+        }
+        current = parent
+    }
+}
+
+/// Refuse a symlink at `path` itself.
+fn reject_symlink(path: str) -> () needs { std.sys.Fs } fails { StoreError } {
+    let stat = std.sys.Fs.lstat(path) catch { _ => { return } }
+    match stat.kind {
+        .Symlink => fail .Symlink { path: path.clone() }
+        _ => {}
+    }
+}
+
+/// Why materializing a config failed.
+pub enum StoreError {
+    /// The remote line is not `remote <host> <port>`.
+    BadRemote { remote: str }
+    /// The target directory could not be created.
+    CannotCreateDir { dir: str }
+    /// A symlink sits where a generated config or directory belongs.
+    Symlink { path: str }
+    /// Writing the generated config failed; carries the chown hint context.
+    CannotWrite { path: str, dir: str }
+}
+
+/// Error text for a `StoreError`, matching the original messages.
+pub fn error_text(e: StoreError) -> str {
+    match e {
+        .BadRemote { remote } => "invalid remote line: $remote"
+        .CannotCreateDir { dir } => "cannot create directory $dir"
+        .Symlink { path } => "refusing generated-config symlink: $path"
+        .CannotWrite { path, dir } => "cannot update generated config $path; previous sudo runs may own its directory. Repair once with: sudo chown -R \"$(id -u):$(id -g)\" \"$dir\""
+    }
+}

@@ -1,0 +1,58 @@
+/// Tests for `vmate_blood.core.country`: parsing, normalisation, and the
+/// error text the CLI prints for a bad filter value.
+///
+/// Mirrors the original Rust unit tests in `country.rs` one-for-one.
+/// Tests for `vmate_blood.core.country` (port of `country.rs` tests).
+namespace vmate_blood.core.country
+
+test "country: normalizes to uppercase" {
+    assert text(parse("jp") ?? CountryCode.unknown()) == "JP"
+    assert text(parse("kr") ?? CountryCode.unknown()) == "KR"
+    assert text(parse("US") ?? CountryCode.unknown()) == "US"
+}
+
+test "country: trims whitespace" {
+    assert text(parse("  jp ") ?? CountryCode.unknown()) == "JP"
+}
+
+test "country: rejects empty" {
+    let a: Result<CountryCode, CountryError> = try parse("")
+    assert a.is_err()
+    let b: Result<CountryCode, CountryError> = try parse("   ")
+    assert b.is_err()
+}
+
+test "country: rejects invalid" {
+    let a: Result<CountryCode, CountryError> = try parse("JPNX")
+    assert a.is_err()
+    let b: Result<CountryCode, CountryError> = try parse("J1")
+    assert b.is_err()
+    let c: Result<CountryCode, CountryError> = try parse("jp-kr")
+    assert c.is_err()
+}
+
+test "country: accepts unknown sentinel" {
+    let c = parse("unknown") ?? CountryCode.unknown()
+    assert is_unknown(c)
+    assert text(c) == "UNKNOWN"
+    assert !is_unknown(parse("jp") ?? CountryCode.unknown())
+}
+
+test "country: equality is uppercase-insensitive" {
+    assert (parse("jp") ?? CountryCode.unknown()) == (parse("JP") ?? CountryCode.unknown())
+}
+
+test "country: invalid message matches original" {
+    let bad = try parse("JPNX")
+    let msg = match bad.err() {
+        .Some(e) => error_text(e)
+        .None => "no error".clone()
+    }
+    assert msg == "invalid country code: \"JPNX\""
+    let blank = try parse("  ")
+    let empty_msg = match blank.err() {
+        .Some(e) => error_text(e)
+        .None => "no error".clone()
+    }
+    assert empty_msg == "country code cannot be empty"
+}

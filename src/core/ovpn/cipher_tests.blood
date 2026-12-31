@@ -1,0 +1,52 @@
+/// Tests for `vmate_blood.core.ovpn.cipher`: the old cipher line is
+/// replaced exactly once, an already-modified file is left alone, a file
+/// without the old directive is untouched, and CRLF endings survive.
+///
+/// Mirrors the original Rust unit tests in `ovpn/cipher.rs`.
+namespace vmate_blood.core.ovpn.cipher
+
+fn seed(path: str, body: str) needs { std.sys.Fs, std.test.Asserts } {
+    std.sys.Fs.make_dir_all("/tmp") ?? std.test.fail_msg("make dir")
+    std.sys.Fs.write(path, std.bytes.of_str(body)) ?? std.test.fail_msg("seed")
+}
+
+test "cipher: replaces old cipher" {
+    provide { std.sys.MemFs } {
+        let path = "/tmp/cipher-replace.ovpn"
+        seed(path, "client\ncipher AES-128-CBC\ndev tun\n")
+        assert (modify_config_cipher(path)?) == .Modified
+        let content = std.sys.Fs.read_text(path) ?? "".clone()
+        assert content.starts_with("#MODIFIED\n")
+        assert content.contains(NEW_CIPHER)
+        assert !content.contains(OLD_CIPHER)
+        assert content.contains("dev tun")
+    }
+}
+
+test "cipher: does not modify twice" {
+    provide { std.sys.MemFs } {
+        let path = "/tmp/cipher-twice.ovpn"
+        seed(path, "#MODIFIED\ndev tun\n")
+        assert (modify_config_cipher(path)?) == .AlreadyModified
+    }
+}
+
+test "cipher: no change when cipher absent" {
+    provide { std.sys.MemFs } {
+        let path = "/tmp/cipher-absent.ovpn"
+        seed(path, "dev tun\n")
+        assert (modify_config_cipher(path)?) == .NoChangeNeeded
+        assert (std.sys.Fs.read_text(path) ?? "".clone()) == "dev tun\n"
+    }
+}
+
+test "cipher: preserves crlf" {
+    provide { std.sys.MemFs } {
+        let path = "/tmp/cipher-crlf.ovpn"
+        seed(path, "client\r\ncipher AES-128-CBC\r\ndev tun\r\n")
+        assert (modify_config_cipher(path)?) == .Modified
+        let content = std.sys.Fs.read_text(path) ?? "".clone()
+        assert content.starts_with("#MODIFIED\r\n")
+        assert content.contains("dev tun\r\n")
+    }
+}

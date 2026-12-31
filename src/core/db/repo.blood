@@ -1,0 +1,369 @@
+/// The config repository over `bsqlite`: schema, CRUD, outcomes, queries and
+/// the IP country cache.
+///
+/// All SQL is `const` text with bound `OwnedVal` parameters — the prepared
+/// statement path never interpolates values, which structurally rules out
+/// injection. Timestamps are produced by SQLite's
+/// `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`, matching the original's
+/// RFC-3339-millisecond-UTC text format.
+namespace vmate_blood.core.db.repo
+
+/// Owned handle on the SQLite database. Linear: consume with `close`.
+pub struct Repo {
+    db: bsqlite.Database
+}
+
+/// The initial schema, one statement per entry (mirrors migration 001).
+const SCHEMA: [str; 10] = [
+    "CREATE TABLE IF NOT EXISTS configs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        path TEXT NOT NULL UNIQUE,
+        path_sha256 TEXT NOT NULL,
+        remote_host TEXT,
+        country TEXT NOT NULL DEFAULT 'UNKNOWN',
+        country_source TEXT NOT NULL DEFAULT 'unknown',
+        status TEXT NOT NULL DEFAULT 'unknown' CHECK (status IN ('unknown', 'success', 'failed')),
+        success_count INTEGER NOT NULL DEFAULT 0,
+        failure_count INTEGER NOT NULL DEFAULT 0,
+        skipped_count INTEGER NOT NULL DEFAULT 0,
+        last_success_at TEXT,
+        last_failure_at TEXT,
+        last_skipped_at TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_configs_country ON configs(country)",
+    "CREATE INDEX IF NOT EXISTS idx_configs_status_country ON configs(status, country)",
+    "CREATE INDEX IF NOT EXISTS idx_configs_last_success ON configs(last_success_at DESC)",
+    "CREATE TABLE IF NOT EXISTS ip_country_cache (
+        ip TEXT PRIMARY KEY,
+        country TEXT NOT NULL,
+        fetched_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    )",
+    "CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        config_id INTEGER REFERENCES configs(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        message TEXT,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_events_config_id ON events(config_id)",
+    "PRAGMA foreign_keys = ON",
+    "PRAGMA synchronous = NORMAL",
+    "PRAGMA busy_timeout = 5000",
+]
+
+/// Open (or create) the database at `path`, set pragmas and run the schema.
+pub fn open(path: str) -> Repo needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    let repo = Repo { db }
+    errdefer close(move repo)
+    bsqlite.Database.seed_random(mut repo.db)?
+    migrate(mut repo)?
+    let _ = repo.db.exec("PRAGMA journal_mode = WAL")?
+    repo
+}
+
+/// A private in-memory database with the schema applied (tests).
+pub fn open_memory() -> Repo needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_memory_rw()?
+    let repo = Repo { db }
+    errdefer close(move repo)
+    bsqlite.Database.seed_random(mut repo.db)?
+    migrate(mut repo)?
+    repo
+}
+
+/// Consume the handle, checkpointing and closing the database.
+pub fn close(move repo: Repo) needs { std.sys.Fs } {
+    bsqlite.Database.close(move repo.db)
+}
+
+/// Apply the schema statements in order.
+fn migrate(mut repo: Repo) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    for statement in SCHEMA {
+        repo.db.exec(statement)?
+    }
+    let _ = repo.db.exec("PRAGMA foreign_keys = ON")?
+}
+
+/// Column text of `row` at `i`, cloned out.
+fn col_text(row: bsqlite.OutRow, i: u64) -> Option<str> {
+    match row.vals.get_view(i) {
+        .Some(v) => bsqlite.OwnedVal.as_str(v)
+        .None => .None
+    }
+}
+
+/// Column integer of `row` at `i`.
+fn col_i64(row: bsqlite.OutRow, i: u64) -> i64 {
+    match row.vals.get_view(i) {
+        .Some(v) => match v {
+            .Int(n) => n
+            _ => 0i64
+        }
+        .None => 0i64
+    }
+}
+
+/// Text binding for a plain string.
+fn bind_text(s: str) -> bsqlite.OwnedVal {
+    bsqlite.OwnedVal.Text(std.bytes.of_str(s))
+}
+
+/// Binding for an optional string: NULL when absent.
+fn bind_opt_text(s: Option<str>) -> bsqlite.OwnedVal {
+    match s {
+        .Some(text) => bsqlite.OwnedVal.Text(std.bytes.of_str(text))
+        .None => bsqlite.OwnedVal.Null
+    }
+}
+
+/// Build a `StoredConfig` from one row of `SELECT * FROM configs`.
+fn row_to_config(row: bsqlite.OutRow) -> vmate_blood.core.db.models.StoredConfig {
+    vmate_blood.core.db.models.StoredConfig {
+        id: col_i64(row, 0)
+        path: col_text(row, 1) ?? "".clone()
+        path_sha256: col_text(row, 2) ?? "".clone()
+        remote_host: col_text(row, 3)
+        country: col_text(row, 4) ?? "UNKNOWN".clone()
+        country_source: col_text(row, 5) ?? "unknown".clone()
+        status: vmate_blood.core.db.models.status_from_db(col_text(row, 6) ?? "unknown".clone())
+        success_count: col_i64(row, 7)
+        failure_count: col_i64(row, 8)
+        skipped_count: col_i64(row, 9)
+        last_success_at: col_text(row, 10)
+        last_failure_at: col_text(row, 11)
+        last_skipped_at: col_text(row, 12)
+        last_error: col_text(row, 13)
+        created_at: col_text(row, 14) ?? "".clone()
+        updated_at: col_text(row, 15) ?? "".clone()
+    }
+}
+
+/// Collect every row of a `RowSet` as configs.
+fn configs_from(set: bsqlite.RowSet) -> Vec<vmate_blood.core.db.models.StoredConfig> {
+    let out = Vec.new<vmate_blood.core.db.models.StoredConfig>()
+    for row in set.rows {
+        out.push(row_to_config(row))
+    }
+    out
+}
+
+/// Insert the config if absent, otherwise update its metadata. Returns the
+/// row id.
+pub fn upsert_config(
+    mut repo: Repo,
+    path: str,
+    sha256: str,
+    remote_host: Option<str>,
+) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    // `query_params` takes SELECT only, so upsert then read the id back.
+    let sql = "INSERT INTO configs (path, path_sha256, remote_host, status, updated_at)
+               VALUES (?1, ?2, ?3, 'unknown', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+               ON CONFLICT(path) DO UPDATE SET
+                   path_sha256 = excluded.path_sha256,
+                   remote_host = COALESCE(excluded.remote_host, configs.remote_host),
+                   updated_at  = excluded.updated_at"
+    let _ = repo.db.exec_params(sql, [bind_text(path), bind_text(sha256), bind_opt_text(remote_host)])?
+    id_by_path(mut repo, path)?
+}
+
+/// Fetch a config by its absolute path.
+pub fn config_by_path(mut repo: Repo, path: str) -> Option<vmate_blood.core.db.models.StoredConfig> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let sql = "SELECT * FROM configs WHERE path = ?1"
+    let set = repo.db.query_params(sql, [bind_text(path)])?
+    match set.rows.get_view(0) {
+        .Some(row) => .Some(row_to_config(row))
+        .None => .None
+    }
+}
+
+/// Remove a config from history entirely.
+pub fn delete_config_by_path(mut repo: Repo, path: str) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = repo.db.exec_params("DELETE FROM configs WHERE path = ?1", [bind_text(path)])?
+}
+
+/// List successful configs, newest first, honoring the country filter.
+pub fn list_recent(
+    mut repo: Repo,
+    country_filter: vmate_blood.core.filter.CountryFilter,
+    limit: Option<i64>,
+    offset: i64,
+) -> Vec<vmate_blood.core.db.models.StoredConfig> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let sql = "SELECT * FROM configs WHERE status = 'success'".clone()
+    let params = Vec.new<bsqlite.OwnedVal>()
+    sql.push(filter_clause(country_filter, mut params))
+    sql.push(" ORDER BY last_success_at DESC, success_count DESC")
+    match limit {
+        .Some(n) => {
+            sql.push(" LIMIT ? OFFSET ?")
+            params.push(bsqlite.OwnedVal.Int(n))
+            params.push(bsqlite.OwnedVal.Int(offset))
+        }
+        .None => {}
+    }
+    let set = repo.db.query_params(sql, params.view_of())?
+    configs_from(set)
+}
+
+/// Append ` AND country IN (...)` for a non-empty filter, binding codes.
+fn filter_clause(country_filter: vmate_blood.core.filter.CountryFilter, mut params: Vec<bsqlite.OwnedVal>) -> str {
+    if vmate_blood.core.filter.is_empty(country_filter) {
+        return "".clone()
+    }
+    let sql = " AND country IN (".clone()
+    let codes = vmate_blood.core.filter.codes(country_filter)
+    let first = true
+    for code in codes {
+        if !first {
+            sql.push(", ")
+        }
+        first = false
+        params.push(bsqlite.OwnedVal.Text(std.bytes.of_str(code)))
+        sql.push("?")
+    }
+    sql.push(")")
+    sql
+}
+
+/// Candidates for the connect retry queue: succeeded at least once, filtered,
+/// outside the failure cooldown, least-skipped first, randomized ties.
+pub fn connect_candidates(
+    mut repo: Repo,
+    country_filter: vmate_blood.core.filter.CountryFilter,
+    cooldown_secs: u64,
+) -> Vec<vmate_blood.core.db.models.StoredConfig> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let text = "SELECT * FROM configs WHERE status = 'success' AND (last_failure_at IS NULL OR
+               last_failure_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1))".clone()
+    let params = Vec.new<bsqlite.OwnedVal>()
+    let offset = "-$cooldown_secs seconds"
+    params.push(bsqlite.OwnedVal.Text(std.bytes.of_str(offset)))
+    text.push(filter_clause(country_filter, mut params))
+    text.push(" ORDER BY skipped_count ASC, last_skipped_at ASC, failure_count ASC, RANDOM()")
+    let set = repo.db.query_params(text, params.view_of())?
+    configs_from(set)
+}
+
+/// All successful configs (used by export).
+pub fn all_successful(mut repo: Repo) -> Vec<vmate_blood.core.db.models.StoredConfig> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let set = repo.db.query("SELECT * FROM configs WHERE status = 'success' ORDER BY last_success_at DESC")?
+    configs_from(set)
+}
+
+/// Count configs with a given status (used by `doctor`).
+pub fn count_configs(mut repo: Repo, status: vmate_blood.core.db.models.ConfigStatus) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let sql = "SELECT COUNT(*) AS n FROM configs WHERE status = ?1"
+    let set = repo.db.query_params(sql, [bind_text(vmate_blood.core.db.models.status_text(status))])?
+    match set.rows.get_view(0) {
+        .Some(row) => col_i64(row, 0)
+        .None => 0i64
+    }
+}
+
+/// Record a successful connection, bumping `success_count`. Returns the row id.
+pub fn record_success(
+    mut repo: Repo,
+    path: str,
+    sha256: str,
+    remote_host: Option<str>,
+    country: str,
+    country_source: str,
+) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let sql = "INSERT INTO configs (path, path_sha256, remote_host, country, country_source,
+                                    status, success_count, last_success_at, updated_at)
+               VALUES (?1, ?2, ?3, ?4, ?5, 'success', 1,
+                       strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+               ON CONFLICT(path) DO UPDATE SET
+                   path_sha256     = excluded.path_sha256,
+                   remote_host     = COALESCE(excluded.remote_host, configs.remote_host),
+                   country         = excluded.country,
+                   country_source  = excluded.country_source,
+                   status          = 'success',
+                   success_count   = configs.success_count + 1,
+                   last_success_at = excluded.last_success_at,
+                   updated_at      = excluded.updated_at"
+    let _ = repo.db.exec_params(sql, [
+        bind_text(path),
+        bind_text(sha256),
+        bind_opt_text(remote_host),
+        bind_text(country),
+        bind_text(country_source),
+    ])?
+    id_by_path(mut repo, path)?
+}
+
+/// The row id for `path`, or 0 when absent.
+fn id_by_path(mut repo: Repo, path: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let set = repo.db.query_params("SELECT id FROM configs WHERE path = ?1", [bind_text(path)])?
+    match set.rows.get_view(0) {
+        .Some(row) => col_i64(row, 0)
+        .None => 0i64
+    }
+}
+
+/// Record a failed connection attempt for a config known only by path.
+pub fn record_failure(mut repo: Repo, path: str, error_text: str) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    let sha = vmate_blood.core.hash.sha256_str(path)
+    let sql = "INSERT INTO configs (path, path_sha256, status, failure_count, last_failure_at,
+                                    last_error, updated_at)
+               VALUES (?1, ?2, 'failed', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?3,
+                       strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+               ON CONFLICT(path) DO UPDATE SET
+                   status          = 'failed',
+                   failure_count   = configs.failure_count + 1,
+                   last_failure_at = excluded.last_failure_at,
+                   last_error      = excluded.last_error,
+                   updated_at      = excluded.updated_at"
+    let _ = repo.db.exec_params(sql, [bind_text(path), bind_text(sha), bind_text(error_text)])?
+}
+
+/// Mark a config as manually skipped. Status is untouched: skipping is not a
+/// failure and must not remove the config from history.
+pub fn mark_skipped(mut repo: Repo, id: i64) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    let sql = "UPDATE configs SET
+                   skipped_count   = skipped_count + 1,
+                   last_skipped_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+                   updated_at      = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+               WHERE id = ?1"
+    let _ = repo.db.exec_params(sql, [bsqlite.OwnedVal.Int(id)])?
+}
+
+/// Bump the failure counters for a config that failed to connect, without
+/// flipping its status (so `--cooldown` still applies next session).
+pub fn note_connect_failure(mut repo: Repo, path: str) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    let sql = "UPDATE configs SET
+                   failure_count   = failure_count + 1,
+                   last_failure_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+                   updated_at      = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+               WHERE path = ?1"
+    let _ = repo.db.exec_params(sql, [bind_text(path)])?
+}
+
+/// Look up a cached IP -> country mapping. A cached UNKNOWN is a miss.
+pub fn get_cached_country_by_ip(mut repo: Repo, ip: str) -> Option<vmate_blood.core.country.CountryCode> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let set = repo.db.query_params("SELECT country FROM ip_country_cache WHERE ip = ?1", [bind_text(ip)])?
+    match set.rows.get_view(0) {
+        .Some(row) => {
+            let text = col_text(row, 0) ?? "".clone()
+            let parsed = vmate_blood.core.country.parse_or_unknown(text)
+            if vmate_blood.core.country.is_unknown(parsed) {
+                .None
+            } else {
+                .Some(parsed)
+            }
+        }
+        .None => .None
+    }
+}
+
+/// Persist an IP -> country mapping.
+pub fn cache_country_for_ip(mut repo: Repo, ip: str, country: str) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    let sql = "INSERT INTO ip_country_cache (ip, country, fetched_at)
+               VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+               ON CONFLICT(ip) DO UPDATE SET
+                   country    = excluded.country,
+                   fetched_at = excluded.fetched_at"
+    let _ = repo.db.exec_params(sql, [bind_text(ip), bind_text(country)])?
+}

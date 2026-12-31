@@ -1,0 +1,98 @@
+/// Country filtering: a set of country codes used to restrict results.
+///
+/// An empty filter matches everything; a non-empty filter matches only the
+/// listed countries. Matching is case-insensitive because stored codes are
+/// uppercase. Unlike the original, `matches` never allocates: it compares the
+/// candidate against each stored code with an ASCII-case-insensitive compare.
+namespace vmate_blood.core.filter
+
+/// A set of country codes used to restrict results.
+pub struct CountryFilter {
+    /// Stored as validated codes; iteration order is insertion order.
+    codes: Vec<vmate_blood.core.country.CountryCode>
+}
+
+/// An empty filter — matches all countries.
+pub fn new() -> CountryFilter {
+    CountryFilter { codes: Vec.new<vmate_blood.core.country.CountryCode>() }
+}
+
+/// Build a filter from raw CLI values.
+///
+/// Handles comma-separated values and repeated flags:
+/// `["jp,kr", "us"]` -> `{JP, KR, US}`. Empty segments are ignored.
+pub fn from_args(values: Vec<str>) -> CountryFilter fails { vmate_blood.core.country.CountryError } {
+    let filter = new()
+    for value in values {
+        for part in value.split(",") {
+            let piece = part.trim()
+            if !piece.is_empty() {
+                add(mut filter, piece)?
+            }
+        }
+    }
+    filter
+}
+
+/// Add a single country to the filter; duplicates are ignored.
+pub fn add(mut filter: CountryFilter, value: str) fails { vmate_blood.core.country.CountryError } {
+    let code = vmate_blood.core.country.parse(value)?
+    let present = false
+    for existing in filter.codes {
+        if existing == code {
+            present = true
+        }
+    }
+    if !present {
+        filter.codes.push(move code)
+    }
+}
+
+/// True when the filter is empty (matches everything).
+pub fn is_empty(filter: CountryFilter) -> bool {
+    filter.codes.is_empty()
+}
+
+/// Number of countries in the filter.
+pub fn len(filter: CountryFilter) -> u64 {
+    filter.codes.len()
+}
+
+/// Whether the given country is allowed by this filter.
+///
+/// Allocation-free: no uppercasing copy is made per candidate.
+pub fn matches(filter: CountryFilter, country_text: str) -> bool {
+    if filter.codes.is_empty() {
+        return true
+    }
+    let candidate = country_text.trim()
+    let hit = false
+    for code in filter.codes {
+        if std.text.eq_ignore_ascii_case(vmate_blood.core.country.text_view(code), candidate) {
+            hit = true
+        }
+    }
+    hit
+}
+
+/// A human readable summary, e.g. `JP, KR` or `ALL` (sorted, comma-joined).
+pub fn display(filter: CountryFilter) -> str {
+    if filter.codes.is_empty() {
+        return "ALL".clone()
+    }
+    let names = Vec.new<str>()
+    for code in filter.codes {
+        names.push(vmate_blood.core.country.text(code))
+    }
+    names.sort()
+    std.text.join(names, ", ")
+}
+
+/// The codes as stored (owned clones), sorted not applied.
+pub fn codes(filter: CountryFilter) -> Vec<str> {
+    let out = Vec.new<str>()
+    for code in filter.codes {
+        out.push(vmate_blood.core.country.text(code))
+    }
+    out
+}

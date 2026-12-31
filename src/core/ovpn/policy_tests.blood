@@ -1,0 +1,45 @@
+/// Tests for `vmate_blood.core.ovpn.policy`: supervised directives are
+/// always rejected (including `--` and quoted spellings), probe-only
+/// directives are rejected for probes, and comments/PEM blocks pass.
+///
+/// Mirrors the original Rust unit tests in `ovpn/policy.rs`.
+namespace vmate_blood.core.ovpn.policy
+
+fn rejects(content: str, probe: bool) -> bool {
+    try { validate_content(content, probe)? } catch { _ => { return true } }
+    false
+}
+
+test "policy: rejects detachment includes and plugins" {
+    let always = ["daemon", "--daemon", "'daemon'", "config", "plugin", "log", "management"]
+    for directive in always {
+        let content = "$directive argument"
+        assert rejects(content, false)
+    }
+}
+
+test "policy: probes reject device overrides and scripts" {
+    let probe_only = ["dev-type", "dev-node", "up", "down", "route-up", "tls-verify"]
+    for directive in probe_only {
+        let content = "$directive argument"
+        assert rejects(content, true)
+    }
+    let clean = "client\ndev tun\nremote example.com 1194\n"
+    assert !rejects(clean, true)
+    let commented = "# daemon\n; plugin\n<ca>\nPEM\n</ca>\n"
+    assert !rejects(commented, true)
+}
+
+test "policy: probe-only directives pass normal validation" {
+    let content = "up /bin/true\n"
+    assert !rejects(content, false)
+}
+
+test "policy: error text names directive and line" {
+    let r = try validate_content("client\ndaemon\n", false)
+    let msg = match r.err() {
+        .Some(e) => error_text(e)
+        .None => "unexpected ok".clone()
+    }
+    assert msg == "unsupported supervised config directive 'daemon' on line 2"
+}

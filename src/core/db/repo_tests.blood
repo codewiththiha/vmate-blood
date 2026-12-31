@@ -1,0 +1,204 @@
+/// Tests for `vmate_blood.core.db.repo` against an in-memory SQLite
+/// database: dedup on upsert, success/failure/skip counters, cooldown-aware
+/// candidate selection, recent listing with country filter, and the IP
+/// country cache treating UNKNOWN as a miss.
+///
+/// Mirrors the Rust repo tests in `db/repo/mod.rs` and `db/outcomes.rs`.
+namespace vmate_blood.core.db.repo
+
+fn filter_none() -> vmate_blood.core.filter.CountryFilter {
+    vmate_blood.core.filter.new()
+}
+
+fn filter_of(code: str) -> vmate_blood.core.filter.CountryFilter fails { vmate_blood.core.country.CountryError } {
+    let f = vmate_blood.core.filter.new()
+    vmate_blood.core.filter.add(mut f, code)?
+    f
+}
+
+fn blank_config() -> vmate_blood.core.db.models.StoredConfig {
+    vmate_blood.core.db.models.StoredConfig {
+        id: 0i64
+        path: "".clone()
+        path_sha256: "".clone()
+        remote_host: .None
+        country: "".clone()
+        country_source: "".clone()
+        status: .Unknown
+        success_count: 0i64
+        failure_count: 0i64
+        skipped_count: 0i64
+        last_success_at: .None
+        last_failure_at: .None
+        last_skipped_at: .None
+        last_error: .None
+        created_at: "".clone()
+        updated_at: "".clone()
+    }
+}
+
+test "repo: upsert dedupes on path" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let repo = open_memory()?
+        errdefer close(move repo)
+        let id1 = upsert_config(mut repo, "/tmp/a.ovpn", "hash-a", .Some("a.example"))?
+        let id2 = upsert_config(mut repo, "/tmp/a.ovpn", "hash-b", .Some("b.example"))?
+        assert id1 == id2
+        let row = (config_by_path(mut repo, "/tmp/a.ovpn")?).unwrap_or(blank_config())
+        assert row.path_sha256 == "hash-b"
+        assert (row.remote_host ?? "".clone()) == "b.example"
+        close(move repo)
+    }
+}
+
+test "repo: upsert keeps existing remote host when new is none" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let repo = open_memory()?
+        errdefer close(move repo)
+        let _ = upsert_config(mut repo, "/tmp/a.ovpn", "h1", .Some("keep.example"))?
+        let _ = upsert_config(mut repo, "/tmp/a.ovpn", "h2", .None)?
+        let row = (config_by_path(mut repo, "/tmp/a.ovpn")?).unwrap_or(blank_config())
+        assert (row.remote_host ?? "".clone()) == "keep.example"
+        assert row.path_sha256 == "h2"
+        close(move repo)
+    }
+}
+
+test "repo: record success increments and sets status" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let repo = open_memory()?
+        errdefer close(move repo)
+        let _ = record_success(mut repo, "/tmp/a.ovpn", "h", .Some("a.example"), "JP", "ip_api")?
+        let _ = record_success(mut repo, "/tmp/a.ovpn", "h", .Some("a.example"), "JP", "ip_api")?
+        let row = (config_by_path(mut repo, "/tmp/a.ovpn")?).unwrap_or(blank_config())
+        assert row.success_count == 2
+        assert row.status == .Success
+        assert row.country == "JP"
+        assert row.country_source == "ip_api"
+        assert row.last_success_at.is_some()
+        close(move repo)
+    }
+}
+
+test "repo: record failure flips status and stores error" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let repo = open_memory()?
+        errdefer close(move repo)
+        let _ = record_success(mut repo, "/tmp/a.ovpn", "h", .Some("a.example"), "JP", "ip_api")?
+        record_failure(mut repo, "/tmp/a.ovpn", "auth failed")?
+        let row = (config_by_path(mut repo, "/tmp/a.ovpn")?).unwrap_or(blank_config())
+        assert row.status == .Failed
+        assert row.failure_count == 1
+        assert (row.last_error ?? "".clone()) == "auth failed"
+        close(move repo)
+    }
+}
+
+test "repo: mark skipped keeps status and bumps count" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let repo = open_memory()?
+        errdefer close(move repo)
+        let id = record_success(mut repo, "/tmp/a.ovpn", "h", .Some("a.example"), "JP", "ip_api")?
+        mark_skipped(mut repo, id)?
+        let row = (config_by_path(mut repo, "/tmp/a.ovpn")?).unwrap_or(blank_config())
+        assert row.skipped_count == 1
+        assert row.status == .Success
+        assert row.last_skipped_at.is_some()
+        close(move repo)
+    }
+}
+
+test "repo: note connect failure does not flip status" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let repo = open_memory()?
+        errdefer close(move repo)
+        let _ = record_success(mut repo, "/tmp/a.ovpn", "h", .Some("a.example"), "JP", "ip_api")?
+        note_connect_failure(mut repo, "/tmp/a.ovpn")?
+        let row = (config_by_path(mut repo, "/tmp/a.ovpn")?).unwrap_or(blank_config())
+        assert row.failure_count == 1
+        assert row.status == .Success
+        assert row.last_failure_at.is_some()
+        close(move repo)
+    }
+}
+
+test "repo: list recent orders by last success" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let repo = open_memory()?
+        errdefer close(move repo)
+        let _ = record_success(mut repo, "/tmp/a.ovpn", "h", .Some("a"), "JP", "ip_api")?
+        let _ = record_success(mut repo, "/tmp/b.ovpn", "h", .Some("b"), "KR", "ip_api")?
+        let all = list_recent(mut repo, filter_none(), .None, 0i64)?
+        assert all.len() == 2
+        let jp = list_recent(mut repo, filter_of("JP"), .None, 0i64)?
+        assert jp.len() == 1
+        let first = jp.get(0)?
+        assert first.country == "JP"
+        let limited = list_recent(mut repo, filter_none(), .Some(1i64), 0i64)?
+        assert limited.len() == 1
+        let skipped = list_recent(mut repo, filter_none(), .Some(1i64), 1i64)?
+        assert skipped.len() == 1
+        let none = list_recent(mut repo, filter_of("US"), .None, 0i64)?
+        assert none.len() == 0
+        close(move repo)
+    }
+}
+
+test "repo: candidates exclude cooled-down failures" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let repo = open_memory()?
+        errdefer close(move repo)
+        let _ = record_success(mut repo, "/tmp/a.ovpn", "h", .Some("a"), "JP", "ip_api")?
+        let _ = record_success(mut repo, "/tmp/b.ovpn", "h", .Some("b"), "JP", "ip_api")?
+        note_connect_failure(mut repo, "/tmp/a.ovpn")?
+        let cool = connect_candidates(mut repo, filter_none(), 3600u64)?
+        assert cool.len() == 1
+        let first = cool.get(0)?
+        assert first.path == "/tmp/b.ovpn"
+        let warm = connect_candidates(mut repo, filter_none(), 0u64)?
+        assert warm.len() == 2
+        close(move repo)
+    }
+}
+
+test "repo: candidates prefer fewer skips" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let repo = open_memory()?
+        errdefer close(move repo)
+        let ida = record_success(mut repo, "/tmp/a.ovpn", "h", .Some("a"), "JP", "ip_api")?
+        let _ = record_success(mut repo, "/tmp/b.ovpn", "h", .Some("b"), "JP", "ip_api")?
+        mark_skipped(mut repo, ida)?
+        let cool = connect_candidates(mut repo, filter_none(), 0u64)?
+        assert cool.len() == 2
+        let first = cool.get(0)?
+        assert first.path == "/tmp/b.ovpn"
+        close(move repo)
+    }
+}
+
+test "repo: cached country treats unknown as miss" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let repo = open_memory()?
+        errdefer close(move repo)
+        cache_country_for_ip(mut repo, "1.2.3.4", "JP")?
+        let hit = (get_cached_country_by_ip(mut repo, "1.2.3.4")?).unwrap_or(vmate_blood.core.country.CountryCode.unknown())
+        assert vmate_blood.core.country.text(hit) == "JP"
+        cache_country_for_ip(mut repo, "5.6.7.8", "UNKNOWN")?
+        let miss = (get_cached_country_by_ip(mut repo, "5.6.7.8")?).unwrap_or(vmate_blood.core.country.CountryCode.unknown())
+        assert vmate_blood.core.country.is_unknown(miss)
+        let absent = (get_cached_country_by_ip(mut repo, "9.9.9.9")?).unwrap_or(vmate_blood.core.country.CountryCode.unknown())
+        assert vmate_blood.core.country.is_unknown(absent)
+        close(move repo)
+    }
+}
+
+test "repo: delete removes config" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let repo = open_memory()?
+        errdefer close(move repo)
+        let _ = record_success(mut repo, "/tmp/a.ovpn", "h", .Some("a"), "JP", "ip_api")?
+        delete_config_by_path(mut repo, "/tmp/a.ovpn")?
+        assert (config_by_path(mut repo, "/tmp/a.ovpn")?).is_none()
+        close(move repo)
+    }
+}

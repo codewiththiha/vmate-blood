@@ -1,0 +1,44 @@
+/// Tests for `vmate_blood.core.ovpn.parser`: remote-host extraction with
+/// comments, CRLF, multiple remotes, and the non-directive substring guard.
+///
+/// Mirrors the original Rust unit tests in `ovpn/parser.rs` one-for-one.
+namespace vmate_blood.core.ovpn.parser
+
+test "parser: extracts remote host" {
+    let host = parse_remote_host_content("client\nremote some.host.com 1194 udp\ndev tun\n") ?? "none".clone()
+    assert host == "some.host.com"
+}
+
+test "parser: ignores comments and empty lines" {
+    let host = parse_remote_host_content("# comment\n\n; another\nclient\nremote vpn.example.net 443 tcp\n") ?? "none".clone()
+    assert host == "vpn.example.net"
+}
+
+test "parser: supports crlf" {
+    let host = parse_remote_host_content("client\r\nremote crlf.example.com 1194 udp\r\n") ?? "none".clone()
+    assert host == "crlf.example.com"
+}
+
+test "parser: picks first remote" {
+    let host = parse_remote_host_content("remote first.example.com 1194 udp\nremote second.example.com 1194 udp\n") ?? "none".clone()
+    assert host == "first.example.com"
+}
+
+test "parser: errors when no remote" {
+    let r = try parse_remote_host_content("client\ndev tun\n")
+    assert r.is_err()
+}
+
+test "parser: does not match remote substrings" {
+    let r = try parse_remote_host_content("remoteness is not a directive\n")
+    assert r.is_err()
+}
+
+test "parser: empty content is Empty error" {
+    let r = try parse_remote_host_content("   \n\n")
+    let msg = match r.err() {
+        .Some(e) => error_text(e)
+        .None => "unexpected ok".clone()
+    }
+    assert msg == "config file is empty"
+}

@@ -1,0 +1,81 @@
+/// Repair of outdated cipher directives in `.ovpn` files.
+///
+/// Replaces `cipher AES-128-CBC` with a modern `data-ciphers` line and
+/// prepends `#MODIFIED` so the same file is never processed twice. The write
+/// is atomic and CRLF line endings are preserved when present.
+namespace vmate_blood.core.ovpn.cipher
+
+/// The outdated directive this repair targets.
+pub const OLD_CIPHER: str = "cipher AES-128-CBC"
+/// The replacement directive written in its place.
+pub const NEW_CIPHER: str = "data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC"
+/// Marker line prepended to a repaired file.
+pub const MODIFIED_MARKER: str = "#MODIFIED"
+
+/// Outcome of a cipher modification pass.
+@derive(Eq)
+pub enum ModifyOutcome {
+    /// The cipher line was replaced and the file written.
+    Modified
+    /// The file already starts with `#MODIFIED`.
+    AlreadyModified
+    /// The file does not contain the old cipher line.
+    NoChangeNeeded
+}
+
+/// Failure of a cipher repair pass.
+pub enum CipherError {
+    /// The config could not be read or written.
+    Io { path: str }
+}
+
+/// Error text for `CipherError`.
+pub fn error_text(e: CipherError) -> str {
+    match e {
+        .Io { path } => "cannot access $path"
+    }
+}
+
+/// Replace the old cipher line in `path`, atomically; see `ModifyOutcome`.
+pub fn modify_config_cipher(path: str) -> ModifyOutcome needs { std.sys.Fs } fails { CipherError } {
+    let content = std.sys.Fs.read_text(path) catch { _ => { fail .Io { path: path.clone() } } }
+
+    if content.starts_with("#MODIFIED\n") || content.starts_with("#MODIFIED\r\n") {
+        return .AlreadyModified
+    }
+
+    let crlf = content.contains("\r\n")
+    let sep = if crlf { "\r\n" } else { "\n" }
+
+    // Rebuild line by line, swapping the old cipher directive in place.
+    let out = std.bytes.Bytes.new()
+    out.push_str(MODIFIED_MARKER)
+    out.push_str(sep)
+    let modified = false
+    for raw in content.split("\n") {
+        let line = strip_carriage_return(raw)
+        if line.trim().contains(OLD_CIPHER) {
+            out.push_str(NEW_CIPHER)
+            modified = true
+        } else {
+            out.push_str(line)
+        }
+        out.push_str(sep)
+    }
+
+    if !modified {
+        return .NoChangeNeeded
+    }
+
+    // One separator per split part: matches `join(sep) + sep` bytes.
+    std.sys.Fs.write_atomic(path, out.view_of()) catch { _ => { fail .Io { path: path.clone() } } }
+    return .Modified
+}
+
+/// `line` without a trailing carriage return, as an owned `str`.
+fn strip_carriage_return(line: str) -> str {
+    if line.ends_with("\r") {
+        return line[0..line.len() - 1].clone()
+    }
+    line.clone()
+}

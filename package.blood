@@ -1,0 +1,23 @@
+/// `vmate-blood`: the vmate project, written in Blood.
+///
+/// Dependency authority is declared here (each direct `Dep` carries its own
+/// caps; transitive authority is granted per dependency chain). `http.tls` is
+/// wired now so lock/fetch verification covers the whole set early.
+Package {
+    name: "vmate_blood"
+    version: "0.1.0"
+    entry: "vmate_blood.main"
+    src: "src"
+    deps: [
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] },
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true },
+        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true },
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "http.tls", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+    ]
+    grants: [
+        Grant { via: ["http.tls", "http", "schedule"], source: .Blood, caps: [.Clock] },
+        Grant { via: ["http.tls", "tls"], source: .Blood, caps: [.Fs] },
+        Grant { via: ["http.tls", "tls.io"], source: .Blood, caps: [.Fs, .Net] },
+    ]
+}

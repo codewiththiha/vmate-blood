@@ -1,0 +1,25 @@
+/// SHA-256 helpers for config paths and file contents.
+///
+/// The original used the `sha2` + `hex` crates; Blood's std supplies
+/// `std.crypto.sha256` and hex encoding, so this is a thin, allocation-light
+/// wrapper returning lowercase hex.
+namespace vmate_blood.core.hash
+
+/// Lowercase hex of `bytes` under SHA-256.
+pub fn sha256_bytes(bytes: [u8]) -> str {
+    let digest = std.crypto.sha256(bytes)
+    std.text.to_hex(digest.to_vec())
+}
+
+/// Lowercase hex of the UTF-8 bytes of `s` under SHA-256.
+pub fn sha256_str(s: str) -> str {
+    sha256_bytes(std.bytes.of_str(s))
+}
+
+/// Lowercase hex of the contents of the file at `path`.
+///
+/// Fails with the underlying `IoError` when the file cannot be read.
+pub fn sha256_file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    sha256_bytes(bytes.view_of())
+}

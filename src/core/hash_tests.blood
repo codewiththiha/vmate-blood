@@ -1,0 +1,20 @@
+/// Tests for `vmate_blood.core.hash` against published NIST SHA-256
+/// vectors for the empty input and `abc`.
+///
+/// Mirrors the original Rust unit tests in `hash.rs`.
+/// Tests for `vmate_blood.core.hash`.
+namespace vmate_blood.core.hash
+
+test "hash: sha256 of abc matches NIST vector" {
+    assert sha256_str("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}
+
+test "hash: sha256 of empty input matches NIST vector" {
+    assert sha256_str("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}
+
+test "hash: deterministic and different for different inputs" {
+    assert sha256_str("hello") == sha256_str("hello")
+    assert sha256_str("hello") != sha256_str("world")
+    assert sha256_str("hello").len() == 64
+}

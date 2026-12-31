@@ -1,0 +1,141 @@
+/// Country detection for configs: filename heuristic, DNS resolution and
+/// the SQLite-backed IP cache, mirroring `crates/vmate-core/src/geo/mod.rs`.
+///
+/// Resolution order: a two-letter filename token (skipped under the builtin
+/// dir, whose generated names may contain misleading tokens), remote-host
+/// parse, DNS resolution, the memo, the SQLite cache, then ipinfo.io. Every
+/// failure degrades to `UNKNOWN`; geo lookup never aborts a scan.
+namespace vmate_blood.core.geo
+
+/// A country together with how it was determined.
+pub struct CountryLookup {
+    country: vmate_blood.core.country.CountryCode
+    source: vmate_blood.core.db.models.CountrySource
+}
+
+/// The unknown lookup result used on any failure.
+pub fn unknown_lookup() -> CountryLookup {
+    CountryLookup {
+        country: vmate_blood.core.country.CountryCode.unknown()
+        source: .Unknown
+    }
+}
+
+/// Whether `path` lives under the builtin config dir (by location, not by
+/// existence), mirroring `builtin::is_builtin_path`.
+pub fn is_builtin_path(path: str) -> bool needs { std.sys.Env } {
+    let dir = vmate_blood.core.paths.builtin_dir() catch { _ => { return false } }
+    if path.starts_with(dir) {
+        if path.len() == dir.len() {
+            return true
+        }
+        // Require a path boundary so `/x/builtin-other` is not builtin.
+        let b = path.byte(dir.len())
+        return b == 47u8 || b == 92u8
+    }
+    false
+}
+
+/// Extract a two-letter country code embedded in a config file name.
+///
+/// VPN Gate names look like `vpngate_20260801_jp_...ovpn`; the heuristic
+/// scans underscore/hyphen/dot-delimited tokens of exactly two ASCII letters.
+pub fn country_from_filename(config_path: str) -> Option<vmate_blood.core.country.CountryCode> {
+    let name = std.path.file_name(config_path) catch { _ => { return .None } }
+    let name = std.text.ascii_lower_str(name)
+    for chunk in std.text.split(name, "_") {
+        for dash in std.text.split(chunk, "-") {
+            for token in std.text.split(dash, ".") {
+                if token.len() != 2 {
+                    continue
+                }
+                let parsed = vmate_blood.core.country.parse(token) catch { _ => { continue } }
+                return .Some(parsed)
+            }
+        }
+    }
+    .None
+}
+
+/// The first DNS address for `host`, or `.None` when resolution fails.
+pub fn resolve_ip(host: str) -> Option<str> needs { std.sys.Dns } {
+    let addrs = std.sys.Dns.resolve(host) catch { _ => { return .None } }
+    if addrs.len() == 0 {
+        return .None
+    }
+    .Some(addrs.get(0) ?? { return .None })
+}
+
+/// Production locator state: an optional ipinfo token plus the session memo.
+pub struct GeoLocator {
+    token: Option<str>
+    memo: vmate_blood.core.geo.cache.GeoMemo
+}
+
+/// Build a locator; with no token the shared free token is used, mirroring
+/// the original (the CLI is expected to warn about the fallback).
+pub fn new_locator(token: Option<str>) -> GeoLocator {
+    let resolved: Option<str> = match token {
+        .Some(t) => .Some(t.clone())
+        .None => .Some(vmate_blood.core.geo.ipinfo.DEFAULT_IPINFO_TOKEN.clone())
+    }
+    GeoLocator { token: resolved, memo: vmate_blood.core.geo.cache.new() }
+}
+
+/// Resolve `config_path` to a country and its provenance.
+///
+/// Order: filename token (non-builtin paths only), remote-host parse, DNS,
+/// memo, SQLite cache, ipinfo.io. Failures degrade to `UNKNOWN`; only the
+/// SQLite cache read propagates its error, matching the original.
+pub fn country_for_config(
+    mut locator: GeoLocator,
+    mut repo: vmate_blood.core.db.repo.Repo,
+    config_path: str,
+) -> CountryLookup needs { std.sys.Env, std.sys.Dns, http.Client, std.sys.Clock, std.sys.Fs }
+  fails { bsqlite.Error } {
+    if !is_builtin_path(config_path) {
+        match country_from_filename(config_path) {
+            .Some(code) => {
+                return CountryLookup { country: code.clone(), source: .FileName }
+            }
+            .None => {}
+        }
+    }
+
+    let host = vmate_blood.core.ovpn.parser.parse_remote_host(config_path) catch { _ => { return unknown_lookup() } }
+    let ip = match resolve_ip(host) {
+        .Some(value) => value.clone()
+        .None => { return unknown_lookup() }
+    }
+
+    match vmate_blood.core.geo.cache.get_view(locator.memo, ip) {
+        .Some(code) => {
+            return CountryLookup { country: code.clone(), source: .RemoteHost }
+        }
+        .None => {}
+    }
+
+    let cached = vmate_blood.core.db.repo.get_cached_country_by_ip(mut repo, ip.clone())?
+    match cached {
+        .Some(code) => {
+            vmate_blood.core.geo.cache.set(mut locator.memo, ip.clone(), code.clone())
+            return CountryLookup { country: code.clone(), source: .RemoteHost }
+        }
+        .None => {}
+    }
+
+    let found = vmate_blood.core.geo.ipinfo.lookup_country(ip.clone(), locator.token)
+    match found {
+        .Some(code) => {
+            let text = vmate_blood.core.country.text(code)
+            vmate_blood.core.db.repo.cache_country_for_ip(mut repo, ip.clone(), text) ?? ()
+            vmate_blood.core.geo.cache.set(mut locator.memo, ip.clone(), code.clone())
+            return CountryLookup { country: code.clone(), source: .IpApi }
+        }
+        .None => {}
+    }
+
+    // Cache UNKNOWN in the memo only: a SQLite UNKNOWN is a permanent miss.
+    vmate_blood.core.geo.cache.set(mut locator.memo, ip.clone(), vmate_blood.core.country.CountryCode.unknown())
+    unknown_lookup()
+}

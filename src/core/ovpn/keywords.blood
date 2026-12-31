@@ -1,0 +1,28 @@
+/// OpenVPN output keywords that indicate a connection failure.
+///
+/// Ported verbatim from the original Go/Rust keyword list; order matters
+/// because classification reports the first keyword that matches on a line.
+namespace vmate_blood.core.ovpn.keywords
+
+/// Lines that indicate a connection failure.
+pub const ERROR_KEYWORDS: [str; 19] = [
+    "No route to host",
+    "TLS key negotiation failed",
+    "Connection timed out",
+    "Connection refused",
+    "AUTH_FAILED",
+    "Network unreachable",
+    "Host is down",
+    "Name or service not known",
+    "VERIFY ERROR",
+    "certificate verify failed",
+    "Inactivity timeout",
+    "Ping timeout",
+    "Cannot open TUN/TAP dev",
+    "write to TUN/TAP: Input/output error",
+    "read: Connection reset by peer",
+    "handshake failure",
+    "fatal error",
+    "process exiting",
+    "killed",
+]

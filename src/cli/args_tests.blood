@@ -1,0 +1,71 @@
+/// Tests for the CLI argument shape: global flags, filter splitting on
+/// commas, subcommand parsing, defaults (recent limit 50, provider vpn-gate,
+/// proto udp, export ./exported) and option errors for bad values.
+///
+/// Mirrors the Rust CLI behaviour as exercised through clap.
+namespace vmate_blood.cli.args
+
+test "cli: parse scan with filter and dir" {
+    let parsed = cli.parse<Cli>(["--filter", "JP,KR", "scan", "/tmp/configs"])?
+    assert parsed.filter.len() == 2u64
+    assert parsed.filter[0] == "JP"
+    assert parsed.filter[1] == "KR"
+    let scanned = match parsed.command {
+        .Scan(a) => a.clone()
+        _ => ScanArgs { dir: .None, provider: "".clone(), proto: "".clone(), limit: .None, timeout_secs: .None, max: .None, modify: false, backup: false, export: .None, no_save: false }
+    }
+    assert (scanned.dir ?? "".clone()) == "/tmp/configs"
+    assert scanned.provider == "vpn-gate"
+    assert scanned.proto == "udp"
+    assert !scanned.modify
+}
+
+test "cli: parse recent defaults" {
+    let parsed = cli.parse<Cli>(["recent"])?
+    let recent = match parsed.command {
+        .Recent(a) => a.clone()
+        _ => RecentArgs { limit: 0u64, all: false, no_tui: false, copy_first: false, export: .None }
+    }
+    assert recent.limit == 50u64
+    assert !recent.all
+    assert !recent.no_tui
+}
+
+test "cli: parse export default out" {
+    let parsed = cli.parse<Cli>(["export"])?
+    let exported = match parsed.command {
+        .Export(a) => a.clone()
+        _ => ExportArgs { out: "".clone() }
+    }
+    assert exported.out == "./exported"
+}
+
+test "cli: parse connect with timeouts" {
+    let parsed = cli.parse<Cli>(["connect", "/tmp/a.ovpn", "--cooldown", "30", "--retry-count", "4"])?
+    let connect = match parsed.command {
+        .Connect(a) => a.clone()
+        _ => ConnectArgs { config: .None, connect_timeout_secs: .None, strict_filter: false, cooldown_secs: .None, retry_count: .None, stability_grace_secs: .None, no_interactive: false }
+    }
+    assert (connect.cooldown_secs ?? 0u64) == 30u64
+    assert (connect.retry_count ?? 0u32) == 4u32
+}
+
+test "cli: parse doctor and managed" {
+    let doc = cli.parse<Cli>(["doctor"])?
+    let is_doc = match doc.command {
+        .Doctor => true
+        _ => false
+    }
+    assert is_doc
+    let managed = cli.parse<Cli>(["managed", "uuid-123"])?
+    let uuid = match managed.command {
+        .Managed(a) => a.uuid.clone()
+        _ => "".clone()
+    }
+    assert uuid == "uuid-123"
+}
+
+test "cli: bad timeout is a usage error" {
+    let parsed = try cli.parse<Cli>(["scan", "--timeout", "abc"])
+    assert parsed.is_err()
+}
