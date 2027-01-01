@@ -34,13 +34,25 @@ test "run: refuses off Linux before touching nmcli" {
         let outcome = run(args)
         match outcome {
             .Err(message) => {
-                if message == "managed requires Linux NetworkManager; raw connect remains available" {
-                    assert true
-                } else {
-                    std.test.fail_msg("unexpected refusal: $message")
+                match std.os.target() {
+                    .Linux => {
+                        // On Linux the gate passes; nmcli is absent here.
+                        if message == "install NetworkManager and its OpenVPN plugin to use managed" {
+                            assert true
+                        } else {
+                            std.test.fail_msg("unexpected Linux error: $message")
+                        }
+                    }
+                    _ => {
+                        if message == "managed requires Linux NetworkManager; raw connect remains available" {
+                            assert true
+                        } else {
+                            std.test.fail_msg("unexpected refusal: $message")
+                        }
+                    }
                 }
             }
-            .Ok(()) => { std.test.fail_msg("managed must refuse off Linux") }
+            .Ok(()) => { std.test.fail_msg("managed must refuse or fail on this platform") }
         }
     }
 }
