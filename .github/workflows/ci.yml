@@ -1,0 +1,52 @@
+# Lint + test gate on every push/PR to main.
+#
+# Mirrors the Rust vmate-cli CI: Blood check, Blood test and the comment
+# style gate run on both Linux and macOS. The two platforms differ exactly
+# where it hurts (process groups, root checks, terminal behaviour), so a
+# green Linux alone proves little.
+#
+# Releases are handled separately by release.yml (tag-triggered).
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # vmate-blood ships for both macOS and Linux, and they differ
+        # exactly where it hurts (sudo resets HOME on Linux, process
+        # groups and killall behave differently), so both must pass.
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Blood
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Blood check
+        run: blood check
+
+      - name: Blood lint
+        run: blood lint
+
+      - name: Comment style gate
+        run: python3 scripts/check_style.py comments
+
+      - name: Blood test
+        run: blood test

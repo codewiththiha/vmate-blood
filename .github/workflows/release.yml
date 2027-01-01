@@ -1,0 +1,106 @@
+# Build vmate-blood for macOS and Linux, then publish a GitHub Release when
+# a version tag (vX.Y.Z) is pushed. Each zip bundles the binary plus install.sh,
+# which copies the binary onto the user's PATH.
+#
+# vmate-blood is Unix-only (process groups, root checks, killall), so Windows
+# is intentionally not built. Blood builds natively on each runner, so the
+# matrix maps one runner per platform rather than Rust-style cross targets.
+# Tag with:
+#     git tag v0.1.0 && git push origin v0.1.0
+
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin     # Apple Silicon Macs (native on the arm64 runner)
+            os: macos-latest
+          - target: x86_64-unknown-linux-gnu # most servers / desktops
+            os: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Ensure tag matches package.blood version
+        shell: bash
+        run: |
+          PKG_VER="$(sed -n 's/.*version: "\(.*\)".*/\1/p' package.blood | head -1)"
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          if [ "$PKG_VER" != "$TAG_VER" ]; then
+            echo "::error title=Version mismatch::tag ${GITHUB_REF_NAME} but package.blood is ${PKG_VER}; bump one to match."
+            exit 1
+          fi
+
+      - name: Build release binary
+        run: blood build
+
+      - name: Resolve version
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Stage and zip (binary + install.sh)
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          TARGET="${{ matrix.target }}"
+          STAGE="vmate-blood-$VERSION-$TARGET"
+          mkdir -p "dist/$STAGE"
+          cp vmate_blood "dist/$STAGE/vmate_blood"
+          cp install.sh "dist/$STAGE/install.sh"
+          chmod +x "dist/$STAGE/vmate_blood" "dist/$STAGE/install.sh"
+          (cd dist && zip -qr "$STAGE.zip" "$STAGE")
+          echo "asset=dist/$STAGE.zip" >> "$GITHUB_ENV"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ env.asset }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: false
+
+      - name: Write SHA256 checksums
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          cd artifacts
+          find . -name '*.zip' -type f -print0 | sort -z | xargs -0 shasum -a 256 > "vmate-blood-${VERSION}-SHA256SUMS.txt"
+          cp "vmate-blood-${VERSION}-SHA256SUMS.txt" "$GITHUB_WORKSPACE/"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/**/*.zip
+            *SHA256SUMS.txt
+          body_path: RELEASE_NOTES.md
+          fail_on_unmatched_files: true
