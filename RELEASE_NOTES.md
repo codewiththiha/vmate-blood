@@ -1,3 +1,34 @@
+# vmate-blood 0.1.2
+
+## Scan concurrency, cancellation and save fixes
+
+A focused release on the scanner's concurrency and interrupt behavior.
+
+- **Honor `--max`**: an explicit `--max` is no longer throttled by the process
+  file-descriptor budget, so `scan --max 500 -t 5` runs every config at once
+  and the per-test timeout bounds the whole run.
+- **Instant cancel**: `q` and Ctrl+C halt the scan at once. Cancellation is
+  polled on the main fiber, unblocked from the scan, and in-flight probes stop
+  immediately instead of being recorded as failures.
+- **Save on cancel**: configs found before a cancel are still saved and listed
+  in the report; a cancel no longer forces the match count to zero.
+
+## Install
+
+Download the archive for your platform from the Releases page, unzip it, and
+run `install.sh`:
+
+```sh
+unzip vmate-blood-0.1.2-<target>.zip
+cd vmate-blood-0.1.2-<target>
+./install.sh          # use sudo if installing to /usr/local/bin
+```
+
+OpenVPN remains a separate system dependency. Run `vmate_blood --help` to see
+all commands and options.
+
+---
+
 # vmate-blood 0.1.1
 
 ## Scan TUI and hung-probe fix
