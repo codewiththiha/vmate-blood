@@ -228,7 +228,7 @@ pub fn spawn_error_text(e: SpawnError) -> str {
 /// bound them). A failure names the binary: a missing OpenVPN is a setup
 /// problem the user must see, not a silent no-op.
 pub fn spawn_openvpn(bin: str, args: Vec<str>, timeout_ns: u64) -> Result<OpenVpnHandle, SpawnError>
-    needs { std.sys.Process, std.text } {
+    needs { std.sys.Process } {
     // `timeout --signal=KILL` hard-kills a hung UDP probe on a real OS timer.
     if timeout_ns > 0u64 {
         let secs = timeout_ns / 1000000000u64
