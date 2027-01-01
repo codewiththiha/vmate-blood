@@ -170,7 +170,7 @@ pub fn pipeline(
     let options = vmate_blood.core.scan.report.ScanOptions {
         dir: dir
         limit: resolved.1
-        timeout_ms: resolved.2 * 1000000u64
+        timeout_ms: resolved.2 * 1000u64
         workers: resolved.0
         modify: args.modify
         backup: args.backup

@@ -8,7 +8,7 @@
 namespace vmate_blood.core.ovpn.process
 
 /// Probe handshakes without creating an interface or installing routes.
-pub fn test_args(config_path: str) -> Vec<str> {
+pub fn test_args(config_path: str, timeout_ns: u64) -> Vec<str> {
     let args = Vec.new<str>()
     args.push("--config")
     args.push(config_path.clone())
@@ -21,6 +21,13 @@ pub fn test_args(config_path: str) -> Vec<str> {
     args.push("--ifconfig-noexec")
     args.push("--nobind")
     args.push("--auth-nocache")
+    // Bound the connect so a hanging OpenVPN exits, closing the read pipe.
+    let secs = timeout_ns / 1000000000u64
+    let ct = if secs < 1u64 { 1u64 } else { secs }
+    let text = ""
+    std.text.push_u64(mut text, ct)
+    args.push("--connect-timeout")
+    args.push(text)
     args
 }
 
@@ -216,11 +223,28 @@ pub fn spawn_error_text(e: SpawnError) -> str {
 ///
 /// A failure names the binary, the way the original did: a missing OpenVPN
 /// is a setup problem the user must see, not a silent no-op.
-pub fn spawn_openvpn(bin: str, args: Vec<str>) -> Result<OpenVpnHandle, SpawnError>
+pub fn spawn_openvpn(bin: str, args: Vec<str>, timeout_ns: u64) -> Result<OpenVpnHandle, SpawnError>
     needs { std.sys.Process } {
-    let cmd = std.sys.command(bin)
-    for arg in args {
-        cmd.args.push(arg.clone())
+    // `timeout --signal=KILL` hard-kills a hung UDP probe on a real OS timer.
+    let cmd = if timeout_ns > 0u64 {
+        let secs = timeout_ns / 1000000000u64
+        let ct = if secs < 1u64 { 1u64 } else { secs }
+        let ct_text = ""
+        std.text.push_u64(mut ct_text, ct)
+        let wrap = std.sys.command("timeout")
+        wrap.args.push("--signal=KILL")
+        wrap.args.push(ct_text)
+        wrap.args.push(bin.clone())
+        for arg in args {
+            wrap.args.push(arg.clone())
+        }
+        wrap
+    } else {
+        let direct = std.sys.command(bin)
+        for arg in args {
+            direct.args.push(arg.clone())
+        }
+        direct
     }
     cmd.stdout = std.sys.Stream.Capture
     cmd.stderr = std.sys.Stream.MergeStdout
@@ -265,6 +289,30 @@ pub fn read_lines(mut handle: OpenVpnHandle, timeout_ns: u64) -> Vec<str> {
     if read == 0u64 {
         return Vec.new<str>()
     }
+    drain_lines(mut handle)
+}
+
+/// Read whatever output is already buffered without blocking, and return the
+/// complete lines.
+///
+/// Uses `read_stdout_some`, a true non-blocking read. A bounded
+/// `read_stdout_within` can block forever when OpenVPN hangs with a descendant
+/// holding the stdout pipe open, starving the watchdog fiber; this returns
+/// immediately so the monitor loop can re-check the deadline on its own.
+pub fn read_lines_nb(mut handle: OpenVpnHandle) -> Vec<str> {
+    let read = std.sys.IoChild.read_stdout_some(mut handle.child, mut handle.buffer) catch { e => {
+        let _e = e
+        return Vec.new<str>()
+    } }
+    if read == 0u64 {
+        return Vec.new<str>()
+    }
+    drain_lines(mut handle)
+}
+
+/// Parse the complete lines out of the accumulated buffer, keeping the trailing
+/// partial line in `pending` for the next read.
+fn drain_lines(mut handle: OpenVpnHandle) -> Vec<str> {
     let fresh = handle.buffer.to_str() catch { e => {
         let _e = e
         return Vec.new<str>()
@@ -354,8 +402,89 @@ pub fn monitor_test(
     mut handle: OpenVpnHandle,
     timeout_ns: u64,
     cancel: std.tasks.CancelToken,
-) -> MonitorOutcome needs { std.sys.Clock, std.tasks.Tasks } {
+) -> MonitorOutcome needs {
+    std.sys.Clock,
+    std.sys.Process,
+    std.tasks.Tasks,
+    vmate_blood.core.system.killer.ProcessKiller,
+} {
     let deadline = std.sys.Clock.now() + timeout_ns
+    let pid = handle.pid
+    // Watchdog kills the OpenVPN group on deadline/cancel to unblock the read.
+    let watchdog_source = std.tasks.CancelSource.new()
+    let watchdog_token = std.tasks.CancelSource.token(watchdog_source)
+    let outcome = scope {
+        let watchdog = fork {
+            watchdog_kill_loop(pid, deadline, cancel, watchdog_token)
+        }
+        let outcome = monitor_loop(mut handle, deadline, cancel)
+        watchdog_token.cancel()
+        let _ = std.tasks.Task.join_ok(watchdog)
+        outcome
+    }
+    std.tasks.CancelSource.close(move watchdog_source)
+    outcome
+}
+
+/// Kill the OpenVPN process group when the deadline or cancel fires.
+///
+/// Runs as the watchdog task of `monitor_test`. A read on the child's
+/// stdout can block past its slice when OpenVPN hangs without writing or
+/// exiting, so the deadline check at the monitor loop top never runs. This
+/// loop kills the process group instead, closing the stdout pipe and
+/// unblocking the read. `return` is legal here because this is a plain
+/// function, not a concurrent arm.
+fn watchdog_kill_loop(
+    pid: u32,
+    deadline: u64,
+    cancel: std.tasks.CancelToken,
+    watchdog_token: std.tasks.CancelToken,
+) needs {
+    std.sys.Clock,
+    std.sys.Process,
+    std.tasks.Tasks,
+    vmate_blood.core.system.killer.ProcessKiller,
+} {
+    loop {
+        if std.tasks.CancelToken.is_cancelled(cancel) {
+            vmate_blood.core.system.killer.kill_process_tree_with_grace(
+                pid,
+                vmate_blood.core.system.killer.SWITCH_GRACE_NS,
+            )
+            return
+        }
+        if std.tasks.CancelToken.is_cancelled(watchdog_token) {
+            return
+        }
+        let now = std.sys.Clock.now()
+        if now >= deadline {
+            vmate_blood.core.system.killer.kill_process_tree_with_grace(
+                pid,
+                vmate_blood.core.system.killer.SWITCH_GRACE_NS,
+            )
+            return
+        }
+        let _ = std.tasks.CancelToken.wait_timeout(watchdog_token, MONITOR_SLICE_NS)
+    }
+}
+
+/// The read loop of `monitor_test`, run without the watchdog.
+///
+/// Split out so the watchdog can be stopped and joined after the loop
+/// returns. The read is non-blocking (`timeout_ns = 0`): OpenVPN can hang
+/// with a descendant holding the stdout pipe open, which makes a bounded
+/// `read_stdout_within` block forever and starve the watchdog fiber. A
+/// non-blocking drain plus a short yield lets this loop re-check the deadline
+/// and the cancel token on its own, so the loop returns `.TimedOut` and the
+/// caller's `kill_graceful` tears the process down. When the watchdog kills
+/// OpenVPN, `ensure_stopped` reports the process gone and the loop maps that
+/// to `TimedOut` or `Cancelled` by re-checking the deadline and the cancel
+/// token.
+fn monitor_loop(
+    mut handle: OpenVpnHandle,
+    deadline: u64,
+    cancel: std.tasks.CancelToken,
+) -> MonitorOutcome needs { std.sys.Clock, std.tasks.Tasks } {
     loop {
         if std.tasks.CancelToken.is_cancelled(cancel) {
             return .Cancelled
@@ -364,17 +493,29 @@ pub fn monitor_test(
         if now >= deadline {
             return .TimedOut
         }
-        let remaining = deadline - now
-        let slice = if remaining > MONITOR_SLICE_NS { MONITOR_SLICE_NS } else { remaining }
-        let lines = read_lines(mut handle, slice)
+        let lines = read_lines_nb(mut handle)
+        let produced = false
         for line in lines {
+            produced = true
             match test_outcome_of(line) {
                 .Some(outcome) => { return outcome }
                 .None => {}
             }
         }
         if ensure_stopped(mut handle) {
+            if std.tasks.CancelToken.is_cancelled(cancel) {
+                return .Cancelled
+            }
+            let now2 = std.sys.Clock.now()
+            if now2 >= deadline {
+                return .TimedOut
+            }
             return .Exited
+        }
+        if !produced {
+            let remaining = deadline - std.sys.Clock.now()
+            let slice = if remaining > MONITOR_SLICE_NS { MONITOR_SLICE_NS } else { remaining }
+            let _ = std.tasks.CancelToken.wait_timeout(cancel, slice)
         }
     }
 }
@@ -423,8 +564,8 @@ pub fn test_openvpn_config(
     vmate_blood.core.ovpn.policy.validate(config_path, true) catch { e => {
         return .Err(.Invalid { message: vmate_blood.core.ovpn.policy.error_text(e) })
     } }
-    let args = test_args(config_path)
-    let spawned = spawn_openvpn(bin, args)
+    let args = test_args(config_path, timeout_ns)
+    let spawned = spawn_openvpn(bin, args, timeout_ns)
     let handle = match spawned {
         .Ok(child) => child
         .Err(e) => { return .Err(.Spawn { message: spawn_error_text(e) }) }

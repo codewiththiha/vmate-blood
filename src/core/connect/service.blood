@@ -322,7 +322,7 @@ fn run_queue(
             })
             reconnecting = false
             let args = vmate_blood.core.ovpn.process.connect_args(candidate.path)
-            let spawned = vmate_blood.core.ovpn.process.spawn_openvpn(bin, args)
+            let spawned = vmate_blood.core.ovpn.process.spawn_openvpn(bin, args, 0u64)
             let handle = match spawned {
                 .Ok(child) => child
                 .Err(e) => {

@@ -7,22 +7,25 @@
 namespace vmate_blood.core.ovpn.process
 
 test "process: test args include safety flags" {
-    let args = test_args("/tmp/a.ovpn")
+    let args = test_args("/tmp/a.ovpn", 3000000000u64)
     let flag_a = "--route-noexec"
     let flag_b = "--ifconfig-noexec"
     let flag_c = "--nobind"
     let flag_d = "--auth-nocache"
     let flag_e = "/tmp/a.ovpn"
+    let flag_f = "--connect-timeout"
     let has_a = args.contains(flag_a)
     let has_b = args.contains(flag_b)
     let has_c = args.contains(flag_c)
     let has_d = args.contains(flag_d)
     let has_e = args.contains(flag_e)
+    let has_f = args.contains(flag_f)
     assert has_a
     assert has_b
     assert has_c
     assert has_d
     assert has_e
+    assert has_f
 }
 
 test "process: connect args are config only" {
@@ -117,7 +120,7 @@ test "process: a spawned child reports its output" {
         let args = Vec.new<str>()
         args.push("-c")
         args.push("echo 'Initialization Sequence Completed'")
-        let handle = spawn_openvpn("sh", args)?
+        let handle = spawn_openvpn("sh", args, 3000000000u64)?
         let lines = read_lines(mut handle, 3000000000u64)
         let text = std.text.join(lines, "\n")
         assert text.contains("Initialization Sequence Completed")
@@ -136,7 +139,7 @@ test "process: a handshake failure is recognised" {
         let args = Vec.new<str>()
         args.push("-c")
         args.push("echo AUTH_FAILED")
-        let handle = spawn_openvpn("sh", args)?
+        let handle = spawn_openvpn("sh", args, 3000000000u64)?
         let lines = read_lines(mut handle, 3000000000u64)
         let text = std.text.join(lines, "\n")
         let verdict = feed_line(text)
@@ -154,7 +157,7 @@ test "process: a running child is killed" {
         let args = Vec.new<str>()
         args.push("-c")
         args.push("sleep 30")
-        let handle = spawn_openvpn("sh", args)?
+        let handle = spawn_openvpn("sh", args, 1000000000u64)?
         let child_pid = pid(handle)
         assert child_pid > 0u32
         kill_now(move handle)
@@ -163,7 +166,7 @@ test "process: a running child is killed" {
 
 test "process: a missing binary is reported" {
     provide { std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Live, vmate_blood.core.system.killer.ProcessKiller.Real } {
-        let outcome = spawn_openvpn("vmate-no-such-binary", Vec.new<str>())
+        let outcome = spawn_openvpn("vmate-no-such-binary", Vec.new<str>(), 0u64)
         let matched = match outcome {
             .Err(e) => spawn_error_text(e).contains("failed to spawn OpenVPN binary")
             .Ok(handle) => {
