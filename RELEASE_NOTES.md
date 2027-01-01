@@ -1,3 +1,45 @@
+# vmate-blood 0.1.3
+
+## Scan flags, cancel, and save fixes
+
+A focused release on scanner concurrency, cancellation and data preservation.
+
+- **Honor `--max` up to Blood's cap**: `for_n_bounded` now handles the
+  worker pool internally, so an explicit `--max` is applied as-is up to
+  Blood's `PAR_MAX_RUNS` limit (64). Configs beyond that limit are still
+  processed in sequential waves rather than dropped.
+- **Instant cancel**: the non-TUI and verbose scan paths fork the scan into
+  a task and poll shutdown signals on the main fiber. `q` and Ctrl-C cancel
+  immediately instead of the default SIGINT handler killing the process first.
+  Prepared scan state is transferred via a channel into the fork, and the
+  GeoLocator is created inside each fork since it is a linear value.
+- **Save on cancel**: configs and matches found before a cancel are recorded
+  and listed in the report. The non-TUI signal loop ensures the report is
+  collected after cancellation, so nothing found is dropped.
+- **Probe read loop**: `read_lines_nb` now uses a bounded `read_stdout_within`
+  with a short slice instead of a blocking read, so the monitor loop
+  re-checks the deadline and cancel token each slice without starving the
+  watchdog fiber.
+- **Tests**: new coverage for `--max` concurrency (70 configs, 64 max
+  concurrency), cancel-stops-scan promptness, save-before-cancel, and CLI
+  `--max`/`-t` parsing.
+
+## Install
+
+Download the archive for your platform from the Releases page, unzip it, and
+run `install.sh`:
+
+```sh
+unzip vmate-blood-0.1.3-<target>.zip
+cd vmate-blood-0.1.3-<target>
+./install.sh          # use sudo if installing to /usr/local/bin
+```
+
+OpenVPN remains a separate system dependency. Run `vmate_blood --help` to see
+all commands and options.
+
+---
+
 # vmate-blood 0.1.2
 
 ## Scan concurrency, cancellation and save fixes
