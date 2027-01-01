@@ -65,6 +65,25 @@ test "cli: parse doctor and managed" {
     assert uuid == "uuid-123"
 }
 
+test "cli: parse scan with --max and -t" {
+    let parsed = cli.parse<Cli>(["scan", "--max", "500", "-t", "5"])?
+    let scanned = match parsed.command {
+        .Scan(a) => a.clone()
+        _ => ScanArgs { dir: .None, provider: "", proto: "", limit: .None, timeout_secs: .None, max: .None, modify: false, backup: false, export: .None, no_save: false }
+    }
+    assert (scanned.max ?? 0u64) == 500u64
+    assert (scanned.timeout_secs ?? 0u64) == 5u64
+}
+
+test "cli: parse scan with -m short for max" {
+    let parsed = cli.parse<Cli>(["scan", "-m", "200"])?
+    let scanned = match parsed.command {
+        .Scan(a) => a.clone()
+        _ => ScanArgs { dir: .None, provider: "", proto: "", limit: .None, timeout_secs: .None, max: .None, modify: false, backup: false, export: .None, no_save: false }
+    }
+    assert (scanned.max ?? 0u64) == 200u64
+}
+
 test "cli: bad timeout is a usage error" {
     let parsed = try cli.parse<Cli>(["scan", "--timeout", "abc"])
     assert parsed.is_err()
