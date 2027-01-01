@@ -9,20 +9,20 @@ fn stored(path: str, country: str) -> vmate_blood.core.db.models.StoredConfig {
     vmate_blood.core.db.models.StoredConfig {
         id: 1i64
         path: path.clone()
-        path_sha256: "hash".clone()
+        path_sha256: "hash"
         remote_host: .None
         country: country.clone()
-        country_source: "filename".clone()
+        country_source: "filename"
         status: .Success
         success_count: 1i64
         failure_count: 0i64
         skipped_count: 0i64
-        last_success_at: .Some("2026-01-02T03:04:05.000Z".clone())
+        last_success_at: .Some("2026-01-02T03:04:05.000Z")
         last_failure_at: .None
         last_skipped_at: .None
         last_error: .None
-        created_at: "2026-01-02T03:04:05.000Z".clone()
-        updated_at: "2026-01-02T03:04:05.000Z".clone()
+        created_at: "2026-01-02T03:04:05.000Z"
+        updated_at: "2026-01-02T03:04:05.000Z"
     }
 }
 
@@ -35,7 +35,7 @@ fn filter_of(code: str) -> vmate_blood.core.filter.CountryFilter {
 
 /// A fixed environment with a test home directory.
 fn test_env() -> std.sys.EnvMap {
-    std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
+    std.sys.EnvMap.from([("HOME", "/home/tester")]) ?? std.sys.EnvMap.empty()
 }
 
 /// Whether `path` exists, failing the test when the probe itself fails.
@@ -50,25 +50,25 @@ fn exists_or_fail(path: str) -> bool needs { std.sys.Fs, std.test.Asserts } {
 
 test "export: pairs honor the country filter" {
     let configs = Vec.new<vmate_blood.core.db.models.StoredConfig>()
-    configs.push(stored("/tmp/jp.ovpn".clone(), "JP".clone()))
-    configs.push(stored("/tmp/kr.ovpn".clone(), "KR".clone()))
+    configs.push(stored("/tmp/jp.ovpn", "JP"))
+    configs.push(stored("/tmp/kr.ovpn", "KR"))
     let pairs = pairs_from(configs, filter_of("JP"))
     assert pairs.len() == 1u64
-    let pair = pairs.get_cloned(0u64) ?? ("".clone(), "".clone())
+    let pair = pairs.get_cloned(0u64) ?? ("", "")
     assert pair.0 == "/tmp/jp.ovpn"
     assert pair.1 == "JP"
 }
 
 test "export: seeded successes export to the destination" {
     provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.Random.Fixed } {
-        std.sys.Fs.make_dir_all("/tmp/src".clone()) ?? std.test.fail_msg("mkdir")
-        std.sys.Fs.write("/tmp/src/jp_one.ovpn".clone(), std.bytes.of_str("client\n")) ?? std.test.fail_msg("write jp")
-        std.sys.Fs.write("/tmp/src/kr_two.ovpn".clone(), std.bytes.of_str("client\n")) ?? std.test.fail_msg("write kr")
+        std.sys.Fs.make_dir_all("/tmp/src") ?? std.test.fail_msg("mkdir")
+        std.sys.Fs.write("/tmp/src/jp_one.ovpn", std.bytes.of_str("client\n")) ?? std.test.fail_msg("write jp")
+        std.sys.Fs.write("/tmp/src/kr_two.ovpn", std.bytes.of_str("client\n")) ?? std.test.fail_msg("write kr")
         let repo = vmate_blood.core.db.repo.open_memory()?
         errdefer vmate_blood.core.db.repo.close(move repo)
-        let _ = vmate_blood.core.db.repo.record_success(mut repo, "/tmp/src/jp_one.ovpn".clone(), "h1".clone(), .None, "JP".clone(), "filename".clone())?
-        let _ = vmate_blood.core.db.repo.record_success(mut repo, "/tmp/src/kr_two.ovpn".clone(), "h2".clone(), .None, "KR".clone(), "filename".clone())?
-        let outcome = export_from_repo(mut repo, filter_of("JP"), "/tmp/out".clone())
+        let _ = vmate_blood.core.db.repo.record_success(mut repo, "/tmp/src/jp_one.ovpn", "h1", .None, "JP", "filename")?
+        let _ = vmate_blood.core.db.repo.record_success(mut repo, "/tmp/src/kr_two.ovpn", "h2", .None, "KR", "filename")?
+        let outcome = export_from_repo(mut repo, filter_of("JP"), "/tmp/out")
         match outcome {
             .Ok(result) => {
                 assert result.exported == 1u64
@@ -77,7 +77,7 @@ test "export: seeded successes export to the destination" {
             }
             .Err(message) => { std.test.fail_msg("export failed: $message") }
         }
-        assert exists_or_fail("/tmp/out/JP_jp_one.ovpn".clone())
+        assert exists_or_fail("/tmp/out/JP_jp_one.ovpn")
         vmate_blood.core.db.repo.close(move repo)
     }
 }

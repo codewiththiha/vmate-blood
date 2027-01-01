@@ -18,7 +18,7 @@ pub layer ScriptedTester: vmate_blood.core.ovpn.process.VpnTester {
         cancel: std.tasks.CancelToken,
     ) -> Result<bool, vmate_blood.core.ovpn.process.TestError> {
         if config_path.contains("boom") {
-            return .Err(.Local { message: "scripted fatal failure".clone() })
+            return .Err(.Local { message: "scripted fatal failure" })
         }
         if config_path.contains("fail") {
             return .Ok(false)
@@ -27,7 +27,7 @@ pub layer ScriptedTester: vmate_blood.core.ovpn.process.VpnTester {
     }
 
     fn binary() -> str {
-        "scripted".clone()
+        "scripted"
     }
 
     fn set_binary(bin: str) {
@@ -46,17 +46,17 @@ pub layer RecordingProgress(move log: std.sync.Shared<std.sync.Mutex<Vec<str>>>)
     }
     fn tested() {
         std.sync.Shared.with_mutex<Vec<str>, ()>(log, |mut list: Vec<str>| {
-            list.push("tested".clone())
+            list.push("tested")
         })
     }
     fn ok() {
         std.sync.Shared.with_mutex<Vec<str>, ()>(log, |mut list: Vec<str>| {
-            list.push("ok".clone())
+            list.push("ok")
         })
     }
     fn matched() {
         std.sync.Shared.with_mutex<Vec<str>, ()>(log, |mut list: Vec<str>| {
-            list.push("matched".clone())
+            list.push("matched")
         })
     }
     fn success(path: str, country: str) {
@@ -71,14 +71,14 @@ pub layer RecordingProgress(move log: std.sync.Shared<std.sync.Mutex<Vec<str>>>)
     }
     fn finish() {
         std.sync.Shared.with_mutex<Vec<str>, ()>(log, |mut list: Vec<str>| {
-            list.push("finish".clone())
+            list.push("finish")
         })
     }
 }
 
 /// A fixed environment for the scan tests.
 fn test_env() -> std.sys.EnvMap {
-    std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
+    std.sys.EnvMap.from([("HOME", "/home/tester")]) ?? std.sys.EnvMap.empty()
 }
 
 /// The scan options the tests use.
@@ -135,7 +135,7 @@ test "scan: a failed probe is counted and stored" {
         let locator = vmate_blood.core.geo.new_locator(.None)
         let source = std.tasks.CancelSource.new()
         let token = std.tasks.CancelSource.token(source)
-        let outcome = scan(options("/tmp/scan_fail".clone(), move vmate_blood.core.filter.new(), 5u64, false), cell, move locator, token)
+        let outcome = scan(options("/tmp/scan_fail", move vmate_blood.core.filter.new(), 5u64, false), cell, move locator, token)
         std.tasks.CancelSource.close(move source)
         match outcome {
             .Ok(report) => {
@@ -162,7 +162,7 @@ test "scan: successes are stored and matched" {
         let locator = vmate_blood.core.geo.new_locator(.None)
         let source = std.tasks.CancelSource.new()
         let token = std.tasks.CancelSource.token(source)
-        let outcome = scan(options("/tmp/scan_ok".clone(), move vmate_blood.core.filter.new(), 5u64, false), cell, move locator, token)
+        let outcome = scan(options("/tmp/scan_ok", move vmate_blood.core.filter.new(), 5u64, false), cell, move locator, token)
         std.tasks.CancelSource.close(move source)
         match outcome {
             .Ok(report) => {
@@ -188,7 +188,7 @@ test "scan: the filter limits the report but not the database" {
         let locator = vmate_blood.core.geo.new_locator(.None)
         let source = std.tasks.CancelSource.new()
         let token = std.tasks.CancelSource.token(source)
-        let outcome = scan(options("/tmp/scan_filter".clone(), move filter_of("JP"), 5u64, false), cell, move locator, token)
+        let outcome = scan(options("/tmp/scan_filter", move filter_of("JP"), 5u64, false), cell, move locator, token)
         std.tasks.CancelSource.close(move source)
         match outcome {
             .Ok(report) => {
@@ -212,7 +212,7 @@ test "scan: the limit caps the matches" {
         let locator = vmate_blood.core.geo.new_locator(.None)
         let source = std.tasks.CancelSource.new()
         let token = std.tasks.CancelSource.token(source)
-        let outcome = scan(options("/tmp/scan_limit".clone(), move vmate_blood.core.filter.new(), 1u64, false), cell, move locator, token)
+        let outcome = scan(options("/tmp/scan_limit", move vmate_blood.core.filter.new(), 1u64, false), cell, move locator, token)
         std.tasks.CancelSource.close(move source)
         match outcome {
             .Ok(report) => {
@@ -234,7 +234,7 @@ test "scan: no_save keeps the database empty" {
         let locator = vmate_blood.core.geo.new_locator(.None)
         let source = std.tasks.CancelSource.new()
         let token = std.tasks.CancelSource.token(source)
-        let outcome = scan(options("/tmp/scan_nosave".clone(), move vmate_blood.core.filter.new(), 5u64, true), cell, move locator, token)
+        let outcome = scan(options("/tmp/scan_nosave", move vmate_blood.core.filter.new(), 5u64, true), cell, move locator, token)
         std.tasks.CancelSource.close(move source)
         match outcome {
             .Ok(report) => {
@@ -257,7 +257,7 @@ test "scan: a fatal tester error ends the scan" {
         let locator = vmate_blood.core.geo.new_locator(.None)
         let source = std.tasks.CancelSource.new()
         let token = std.tasks.CancelSource.token(source)
-        let outcome = scan(options("/tmp/scan_fatal".clone(), move vmate_blood.core.filter.new(), 5u64, false), cell, move locator, token)
+        let outcome = scan(options("/tmp/scan_fatal", move vmate_blood.core.filter.new(), 5u64, false), cell, move locator, token)
         std.tasks.CancelSource.close(move source)
         match outcome {
             .Ok(_) => { std.test.fail_msg("scan should have failed") }
@@ -279,7 +279,7 @@ test "scan: progress reports every event" {
             let locator = vmate_blood.core.geo.new_locator(.None)
             let source = std.tasks.CancelSource.new()
             let token = std.tasks.CancelSource.token(source)
-            let outcome = scan(options("/tmp/scan_progress".clone(), move vmate_blood.core.filter.new(), 5u64, false), cell, move locator, token)
+            let outcome = scan(options("/tmp/scan_progress", move vmate_blood.core.filter.new(), 5u64, false), cell, move locator, token)
             std.tasks.CancelSource.close(move source)
             match outcome {
                 .Ok(_) => {}

@@ -78,7 +78,7 @@ pub fn matches(filter: CountryFilter, country_text: str) -> bool {
 /// A human readable summary, e.g. `JP, KR` or `ALL` (sorted, comma-joined).
 pub fn display(filter: CountryFilter) -> str {
     if filter.codes.is_empty() {
-        return "ALL".clone()
+        return "ALL"
     }
     let names = Vec.new<str>()
     for code in filter.codes {

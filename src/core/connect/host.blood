@@ -34,12 +34,12 @@ pub fn ends_session(command: UserCommand) -> bool {
 /// The label the UI shows for a command.
 pub fn command_label(command: UserCommand) -> str {
     match command {
-        .Next => "next".clone()
-        .Reconnect => "reconnect".clone()
-        .CopyPath => "copy path".clone()
-        .ToggleVerbose => "toggle verbose".clone()
-        .Help => "help".clone()
-        .Quit => "quit".clone()
+        .Next => "next"
+        .Reconnect => "reconnect"
+        .CopyPath => "copy path"
+        .ToggleVerbose => "toggle verbose"
+        .Help => "help"
+        .Quit => "quit"
     }
 }
 

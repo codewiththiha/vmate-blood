@@ -54,7 +54,7 @@ pub fn phase2_action(line: str) -> Phase2Action {
         .Success => .Continue
         .LocalError { reason } => .LocalFailure { reason: reason }
         .Error { keyword } => .Crashed { reason: "connection error: $keyword".clone() }
-        .RestartPause => .Crashed { reason: "restart pause".clone() }
+        .RestartPause => .Crashed { reason: "restart pause" }
     }
 }
 
@@ -76,10 +76,10 @@ pub fn phase2_command(command: vmate_blood.core.connect.host.UserCommand) -> Pha
 
 /// The reason a connected session reports when the process disappears.
 pub fn crashed_reason() -> str {
-    "openvpn exited unexpectedly".clone()
+    "openvpn exited unexpectedly"
 }
 
 /// The key hints the session shows on the help command.
 pub fn help_text() -> str {
-    "[n] next  [r] reconnect  [c] copy  [v] verbose  [q] quit".clone()
+    "[n] next  [r] reconnect  [c] copy  [v] verbose  [q] quit"
 }

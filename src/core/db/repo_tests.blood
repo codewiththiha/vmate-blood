@@ -19,11 +19,11 @@ fn filter_of(code: str) -> vmate_blood.core.filter.CountryFilter fails { vmate_b
 fn blank_config() -> vmate_blood.core.db.models.StoredConfig {
     vmate_blood.core.db.models.StoredConfig {
         id: 0i64
-        path: "".clone()
-        path_sha256: "".clone()
+        path: ""
+        path_sha256: ""
         remote_host: .None
-        country: "".clone()
-        country_source: "".clone()
+        country: ""
+        country_source: ""
         status: .Unknown
         success_count: 0i64
         failure_count: 0i64
@@ -32,8 +32,8 @@ fn blank_config() -> vmate_blood.core.db.models.StoredConfig {
         last_failure_at: .None
         last_skipped_at: .None
         last_error: .None
-        created_at: "".clone()
-        updated_at: "".clone()
+        created_at: ""
+        updated_at: ""
     }
 }
 
@@ -46,7 +46,7 @@ test "repo: upsert dedupes on path" {
         assert id1 == id2
         let row = (config_by_path(mut repo, "/tmp/a.ovpn")?).unwrap_or(blank_config())
         assert row.path_sha256 == "hash-b"
-        assert (row.remote_host ?? "".clone()) == "b.example"
+        assert (row.remote_host ?? "") == "b.example"
         close(move repo)
     }
 }
@@ -58,7 +58,7 @@ test "repo: upsert keeps existing remote host when new is none" {
         let _ = upsert_config(mut repo, "/tmp/a.ovpn", "h1", .Some("keep.example"))?
         let _ = upsert_config(mut repo, "/tmp/a.ovpn", "h2", .None)?
         let row = (config_by_path(mut repo, "/tmp/a.ovpn")?).unwrap_or(blank_config())
-        assert (row.remote_host ?? "".clone()) == "keep.example"
+        assert (row.remote_host ?? "") == "keep.example"
         assert row.path_sha256 == "h2"
         close(move repo)
     }
@@ -89,7 +89,7 @@ test "repo: record failure flips status and stores error" {
         let row = (config_by_path(mut repo, "/tmp/a.ovpn")?).unwrap_or(blank_config())
         assert row.status == .Failed
         assert row.failure_count == 1
-        assert (row.last_error ?? "".clone()) == "auth failed"
+        assert (row.last_error ?? "") == "auth failed"
         close(move repo)
     }
 }

@@ -21,8 +21,8 @@ pub enum PathError {
 /// Error text for a `PathError`.
 pub fn error_text(e: PathError) -> str {
     match e {
-        .NoHome => "cannot determine config directory".clone()
-        .TildeNoHome => "cannot expand `~`: no home directory in the environment".clone()
+        .NoHome => "cannot determine config directory"
+        .TildeNoHome => "cannot expand `~`: no home directory in the environment"
         .NotADirectory { path } => "directory does not exist: $path"
     }
 }

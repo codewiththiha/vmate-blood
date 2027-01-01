@@ -10,24 +10,24 @@ namespace vmate_blood.core.ovpn.process
 /// Probe handshakes without creating an interface or installing routes.
 pub fn test_args(config_path: str) -> Vec<str> {
     let args = Vec.new<str>()
-    args.push("--config".clone())
+    args.push("--config")
     args.push(config_path.clone())
-    args.push("--dev".clone())
-    args.push("null".clone())
-    args.push("--route-nopull".clone())
-    args.push("--script-security".clone())
-    args.push("0".clone())
-    args.push("--route-noexec".clone())
-    args.push("--ifconfig-noexec".clone())
-    args.push("--nobind".clone())
-    args.push("--auth-nocache".clone())
+    args.push("--dev")
+    args.push("null")
+    args.push("--route-nopull")
+    args.push("--script-security")
+    args.push("0")
+    args.push("--route-noexec")
+    args.push("--ifconfig-noexec")
+    args.push("--nobind")
+    args.push("--auth-nocache")
     args
 }
 
 /// Arguments used for a real connection.
 pub fn connect_args(config_path: str) -> Vec<str> {
     let args = Vec.new<str>()
-    args.push("--config".clone())
+    args.push("--config")
     args.push(config_path.clone())
     args
 }
@@ -237,7 +237,7 @@ pub fn spawn_openvpn(bin: str, args: Vec<str>) -> Result<OpenVpnHandle, SpawnErr
                 child: child
                 pid: pid
                 buffer: std.bytes.Bytes.new()
-                pending: "".clone()
+                pending: ""
             })
         }
         .Err(e) => .Err(.Failed { message: "failed to spawn OpenVPN binary: $bin: $e".clone() })
@@ -271,8 +271,8 @@ pub fn read_lines(mut handle: OpenVpnHandle, timeout_ns: u64) -> Vec<str> {
         out.push(line)
         index = index + 1u64
     }
-    handle.pending = parts.get_cloned(count - 1u64) ?? "".clone()
-    text = "".clone()
+    handle.pending = parts.get_cloned(count - 1u64) ?? ""
+    text = ""
     out
 }
 

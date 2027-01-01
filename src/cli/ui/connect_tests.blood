@@ -16,7 +16,7 @@ fn report(connected: bool, path: str, country: str, message: str) -> vmate_blood
         connected: connected
         candidate: candidate
         message: message.clone()
-        filter: "".clone()
+        filter: ""
     }
 }
 
@@ -41,7 +41,7 @@ test "connect uptime: formats HH:MM:SS" {
 }
 
 test "connect snapshot: initial connecting frame" {
-    let st = new_state("JP,US".clone(), false)
+    let st = new_state("JP,US", false)
     let snap = snapshot(mut st, 5000000000u64)
     assert snap.state_line == "Connecting: -"
     assert snap.state_color == 3u8
@@ -54,8 +54,8 @@ test "connect snapshot: initial connecting frame" {
 }
 
 test "connect status: connected shows country, file, and uptime" {
-    let st = new_state("".clone(), false)
-    apply_status(mut st, report(true, "/tmp/jp_one.ovpn".clone(), "JP".clone(), "ok".clone()), 1000000000u64)
+    let st = new_state("", false)
+    apply_status(mut st, report(true, "/tmp/jp_one.ovpn", "JP", "ok"), 1000000000u64)
     let snap = snapshot(mut st, 3000000000u64)
     assert snap.state_line == "Connected: JP"
     assert snap.state_color == 2u8
@@ -68,9 +68,9 @@ test "connect status: connected shows country, file, and uptime" {
 }
 
 test "connect status: disconnect drops the connected transient" {
-    let st = new_state("".clone(), false)
-    apply_status(mut st, report(true, "/tmp/jp_one.ovpn".clone(), "JP".clone(), "ok".clone()), 1000000000u64)
-    apply_status(mut st, report(false, "/tmp/jp_one.ovpn".clone(), "JP".clone(), "retrying".clone()), 2000000000u64)
+    let st = new_state("", false)
+    apply_status(mut st, report(true, "/tmp/jp_one.ovpn", "JP", "ok"), 1000000000u64)
+    apply_status(mut st, report(false, "/tmp/jp_one.ovpn", "JP", "retrying"), 2000000000u64)
     let snap = snapshot(mut st, 2500000000u64)
     assert snap.state_line == "Connecting: JP"
     assert snap.message == "retrying"
@@ -78,21 +78,21 @@ test "connect status: disconnect drops the connected transient" {
 }
 
 test "connect notify: overlay wins, expiry falls back by state" {
-    let st = new_state("".clone(), false)
-    apply_status(mut st, report(true, "/tmp/jp_one.ovpn".clone(), "JP".clone(), "ok".clone()), 1000000000u64)
-    apply_notify(mut st, "copied".clone(), 2000000000u64)
+    let st = new_state("", false)
+    apply_status(mut st, report(true, "/tmp/jp_one.ovpn", "JP", "ok"), 1000000000u64)
+    apply_notify(mut st, "copied", 2000000000u64)
     let snap = snapshot(mut st, 3000000000u64)
     assert snap.message == "copied"
     let expired = snapshot(mut st, 6000000000u64)
     assert expired.message == ""
-    let st2 = new_state("".clone(), false)
-    apply_notify(mut st2, "still trying".clone(), 1000000000u64)
+    let st2 = new_state("", false)
+    apply_notify(mut st2, "still trying", 1000000000u64)
     let expired2 = snapshot(mut st2, 6000000000u64)
     assert expired2.message == "still trying"
 }
 
 test "connect log: ring keeps the newest 200 lines" {
-    let st = new_state("".clone(), true)
+    let st = new_state("", true)
     let i = 0u64
     while i < 205u64 {
         apply_log(mut st, "line$i")
@@ -106,16 +106,16 @@ test "connect log: ring keeps the newest 200 lines" {
 }
 
 test "connect log: hidden unless verbose" {
-    let st = new_state("".clone(), false)
-    apply_log(mut st, "hello".clone())
+    let st = new_state("", false)
+    apply_log(mut st, "hello")
     let snap = snapshot(mut st, 1000000000u64)
     assert snap.log_lines.len() == 0u64
 }
 
 test "connect draw: frame carries state, config, and footer" {
     provide { std.sys.Env.Empty, std.sys.MemFs, std.sys.Stdio.Capture } {
-        let st = new_state("".clone(), false)
-        apply_status(mut st, report(true, "/tmp/jp_one.ovpn".clone(), "JP".clone(), "ok".clone()), 1000000000u64)
+        let st = new_state("", false)
+        apply_status(mut st, report(true, "/tmp/jp_one.ovpn", "JP", "ok"), 1000000000u64)
         let snap = snapshot(mut st, 2000000000u64)
         let app: tui.TestApp<u8> = tui.TestApp.new<u8>(80u16, 12u16)
         app.draw() { v =>
@@ -130,10 +130,10 @@ test "connect draw: frame carries state, config, and footer" {
 
 test "connect headless: draw_now paints into the runtime cell" {
     provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys } {
-        let (state, host, scr, rt) = headless_state("".clone(), false)
+        let (state, host, scr, rt) = headless_state("", false)
         let t0 = std.perf.now_ns()
         std.sync.Shared.with_mutex<ConnectState, ()>(state, |mut st: ConnectState| {
-            apply_status(mut st, report(true, "/tmp/jp_one.ovpn".clone(), "JP".clone(), "ok".clone()), t0)
+            apply_status(mut st, report(true, "/tmp/jp_one.ovpn", "JP", "ok"), t0)
         })
         draw_now(state, host, scr, rt)
         let snap = std.sync.Shared.with_mutex<ConnectState, PaintSnap>(state, |mut st: ConnectState| {

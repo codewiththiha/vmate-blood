@@ -39,7 +39,7 @@ test "policy: error text names directive and line" {
     let r = try validate_content("client\ndaemon\n", false)
     let msg = match r.err() {
         .Some(e) => error_text(e)
-        .None => "unexpected ok".clone()
+        .None => "unexpected ok"
     }
     assert msg == "unsupported supervised config directive 'daemon' on line 2"
 }

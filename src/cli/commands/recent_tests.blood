@@ -9,26 +9,26 @@ fn stored(path: str, country: str, successes: i64) -> vmate_blood.core.db.models
     vmate_blood.core.db.models.StoredConfig {
         id: 1i64
         path: path.clone()
-        path_sha256: "hash".clone()
+        path_sha256: "hash"
         remote_host: .None
         country: country.clone()
-        country_source: "filename".clone()
+        country_source: "filename"
         status: .Success
         success_count: successes
         failure_count: 0i64
         skipped_count: 0i64
-        last_success_at: .Some("2026-01-02T03:04:05.000Z".clone())
+        last_success_at: .Some("2026-01-02T03:04:05.000Z")
         last_failure_at: .None
         last_skipped_at: .None
         last_error: .None
-        created_at: "2026-01-02T03:04:05.000Z".clone()
-        updated_at: "2026-01-02T03:04:05.000Z".clone()
+        created_at: "2026-01-02T03:04:05.000Z"
+        updated_at: "2026-01-02T03:04:05.000Z"
     }
 }
 
 /// A fixed environment with a test home directory.
 fn test_env() -> std.sys.EnvMap {
-    std.sys.EnvMap.from([("HOME".clone(), "/tmp/home".clone())]) ?? std.sys.EnvMap.empty()
+    std.sys.EnvMap.from([("HOME", "/tmp/home")]) ?? std.sys.EnvMap.empty()
 }
 
 /// Everything the capture layer recorded on stdout.
@@ -37,7 +37,7 @@ fn captured() -> str needs { std.sys.Stdio.CaptureControl, std.test.Asserts } {
     match got {
         .Ok(text) => text
         .Err(_) => { std.test.fail_msg("capture")
-            "".clone() }
+            "" }
     }
 }
 
@@ -50,7 +50,7 @@ fn listing_args(limit: u64) -> vmate_blood.cli.args.RecentArgs {
 fn test_settings(db_path: str, filter: vmate_blood.core.filter.CountryFilter) -> vmate_blood.cli.settings.Settings {
     vmate_blood.cli.settings.Settings {
         db_path: db_path.clone()
-        openvpn_bin: "openvpn".clone()
+        openvpn_bin: "openvpn"
         killall_enabled: false
         no_elevate: false
         ipinfo_token: .None
@@ -67,15 +67,15 @@ fn filter_of(code: str) -> vmate_blood.core.filter.CountryFilter {
 }
 
 test "recent: last success trims to minutes" {
-    assert last_success_text(.Some("2026-01-02T03:04:05.000Z".clone())) == "2026-01-02 03:04"
+    assert last_success_text(.Some("2026-01-02T03:04:05.000Z")) == "2026-01-02 03:04"
     assert last_success_text(.None) == "-"
-    assert last_success_text(.Some("short".clone())) == "-"
+    assert last_success_text(.Some("short")) == "-"
 }
 
 test "recent: table shows country, path, time and successes" {
     provide { std.sys.Env.Fixed(test_env()), std.sys.Stdio.Capture } {
         let entries = Vec.new<vmate_blood.core.db.models.StoredConfig>()
-        entries.push(stored("/tmp/jp_one.ovpn".clone(), "JP".clone(), 3i64))
+        entries.push(stored("/tmp/jp_one.ovpn", "JP", 3i64))
         let text = table_text(entries)
         assert text.contains("Country")
         assert text.contains("JP")
@@ -86,12 +86,12 @@ test "recent: table shows country, path, time and successes" {
 
 test "recent: run lists only the filtered country" {
     provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, terminal.TermWakeCtlSys, std.sys.MemFs, std.sys.SystemProcess, std.sys.Env.Fixed(test_env()), std.sys.Random.Fixed, std.sys.Stdio.Capture } {
-        let repo = vmate_blood.core.db.repo.open("/tmp/recent.db".clone())?
+        let repo = vmate_blood.core.db.repo.open("/tmp/recent.db")?
         errdefer vmate_blood.core.db.repo.close(move repo)
-        let _ = vmate_blood.core.db.repo.record_success(mut repo, "/tmp/jp_one.ovpn".clone(), "h1".clone(), .None, "JP".clone(), "filename".clone())?
-        let _ = vmate_blood.core.db.repo.record_success(mut repo, "/tmp/kr_two.ovpn".clone(), "h2".clone(), .None, "KR".clone(), "filename".clone())?
+        let _ = vmate_blood.core.db.repo.record_success(mut repo, "/tmp/jp_one.ovpn", "h1", .None, "JP", "filename")?
+        let _ = vmate_blood.core.db.repo.record_success(mut repo, "/tmp/kr_two.ovpn", "h2", .None, "KR", "filename")?
         vmate_blood.core.db.repo.close(move repo)
-        let outcome = run(test_settings("/tmp/recent.db".clone(), filter_of("JP")), listing_args(50u64))
+        let outcome = run(test_settings("/tmp/recent.db", filter_of("JP")), listing_args(50u64))
         match outcome {
             .Ok(()) => {}
             .Err(message) => { std.test.fail_msg("recent failed: $message") }
@@ -104,7 +104,7 @@ test "recent: run lists only the filtered country" {
 
 test "recent: run reports an empty filtered history" {
     provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, terminal.TermWakeCtlSys, std.sys.MemFs, std.sys.SystemProcess, std.sys.Env.Fixed(test_env()), std.sys.Random.Fixed, std.sys.Stdio.Capture } {
-        let outcome = run(test_settings("/tmp/recent-empty.db".clone(), filter_of("KR")), listing_args(50u64))
+        let outcome = run(test_settings("/tmp/recent-empty.db", filter_of("KR")), listing_args(50u64))
         match outcome {
             .Ok(()) => {}
             .Err(message) => { std.test.fail_msg("recent failed: $message") }

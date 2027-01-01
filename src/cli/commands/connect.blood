@@ -123,12 +123,12 @@ fn reexecute_under_sudo() -> Result<(), str> needs { std.sys.Env, std.sys.ProcSy
             .None => {}
         }
     }
-    pairs.push(("VMATE_ELEVATED".clone(), "1".clone()))
+    pairs.push(("VMATE_ELEVATED", "1"))
     let env = std.sys.EnvMap.from(pairs.view_of()) catch { _ => { std.sys.EnvMap.empty() } }
     let original = std.os.args()
-    let exe = original.get_cloned(0) ?? "vmate-blood".clone()
+    let exe = original.get_cloned(0) ?? "vmate-blood"
     let argv = Vec.new<str>()
-    argv.push("sudo".clone())
+    argv.push("sudo")
     argv.push(exe.clone())
     let index = 1u64
     while index < original.len() {
@@ -138,10 +138,10 @@ fn reexecute_under_sudo() -> Result<(), str> needs { std.sys.Env, std.sys.ProcSy
         }
         index = index + 1u64
     }
-    let replaced = try std.sys.exec_replace("sudo".clone(), argv, env)
+    let replaced = try std.sys.exec_replace("sudo", argv, env)
     match replaced {
         .Ok(_) => .Ok(())
-        .Err(_) => .Err("cannot re-execute under sudo".clone())
+        .Err(_) => .Err("cannot re-execute under sudo")
     }
 }
 
@@ -272,7 +272,7 @@ pub fn run(
     vmate_blood.core.system.killer.ProcessKiller,
     vmate_blood.core.system.killer.ProcessRegistry,
 } {
-    let elevated = require_elevation("run OpenVPN connections".clone(), settings.no_elevate)
+    let elevated = require_elevation("run OpenVPN connections", settings.no_elevate)
     match elevated {
         .Err(message) => { return .Err(message) }
         .Ok(()) => {}
@@ -300,7 +300,7 @@ pub fn run(
         if vmate_blood.core.filter.is_empty(settings.filter) {
             vmate_blood.cli.print.out("No connectable configs in history. Run `vmate-cli scan <dir>` to discover and store configs first.\n")
         } else {
-            let flag = std.text.replace(vmate_blood.core.filter.display(settings.filter), ", ".clone(), ",".clone())
+            let flag = std.text.replace(vmate_blood.core.filter.display(settings.filter), ", ", ",")
             vmate_blood.cli.print.out("No connectable configs matched filter: ${vmate_blood.core.filter.display(settings.filter)}. Run `vmate-cli scan <dir> --filter $flag` to find matching configs.\n")
         }
         vmate_blood.cli.db.close_cell(move cell)

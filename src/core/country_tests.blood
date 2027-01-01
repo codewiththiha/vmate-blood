@@ -46,13 +46,13 @@ test "country: invalid message matches original" {
     let bad = try parse("JPNX")
     let msg = match bad.err() {
         .Some(e) => error_text(e)
-        .None => "no error".clone()
+        .None => "no error"
     }
     assert msg == "invalid country code: \"JPNX\""
     let blank = try parse("  ")
     let empty_msg = match blank.err() {
         .Some(e) => error_text(e)
-        .None => "no error".clone()
+        .None => "no error"
     }
     assert empty_msg == "country code cannot be empty"
 }

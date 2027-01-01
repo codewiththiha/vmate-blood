@@ -43,8 +43,8 @@ pub fn target_for(shell: cli.Shell, home: str) -> Result<CompletionTarget, str> 
         }
         .Zsh => {
             let candidates = Vec.new<str>()
-            candidates.push("/opt/homebrew/share/zsh-completions".clone())
-            candidates.push("/usr/local/share/zsh-completions".clone())
+            candidates.push("/opt/homebrew/share/zsh-completions")
+            candidates.push("/usr/local/share/zsh-completions")
             .Ok(zsh_target(home, candidates))
         }
     }
@@ -74,13 +74,13 @@ pub fn run(shell_name: str, print_script: bool) -> Result<(), str> needs { std.s
     }
     let home = match std.sys.Env.var_non_empty("HOME") {
         .Some(value) => value
-        .None => ".".clone()
+        .None => "."
     }
     let target = match target_for(shell, home) {
         .Ok(found) => found
         .Err(message) => { return .Err(message) }
     }
-    let parent = std.path.parent(target.dest.clone()) catch { _ => { return .Err("cannot determine completions directory".clone()) } }
+    let parent = std.path.parent(target.dest.clone()) catch { _ => { return .Err("cannot determine completions directory") } }
     std.sys.Fs.make_dir_all(parent) catch { e => { return .Err("cannot create completions directory: $e") } }
     let dest = target.dest.clone()
     std.sys.Fs.write(dest.clone(), std.bytes.of_str(script_for(shell))) catch { e => { return .Err("cannot write completions to $dest: $e") } }
@@ -107,9 +107,9 @@ pub fn run(shell_name: str, print_script: bool) -> Result<(), str> needs { std.s
 /// The lowercase shell name, as the original prints it.
 fn shell_label(shell: cli.Shell) -> str {
     match shell {
-        .Bash => "bash".clone()
-        .Zsh => "zsh".clone()
-        .Fish => "fish".clone()
+        .Bash => "bash"
+        .Zsh => "zsh"
+        .Fish => "fish"
     }
 }
 

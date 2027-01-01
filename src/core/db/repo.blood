@@ -138,12 +138,12 @@ fn bind_opt_text(s: Option<str>) -> bsqlite.OwnedVal {
 fn row_to_config(row: bsqlite.OutRow) -> vmate_blood.core.db.models.StoredConfig {
     vmate_blood.core.db.models.StoredConfig {
         id: col_i64(row, 0)
-        path: col_text(row, 1) ?? "".clone()
-        path_sha256: col_text(row, 2) ?? "".clone()
+        path: col_text(row, 1) ?? ""
+        path_sha256: col_text(row, 2) ?? ""
         remote_host: col_text(row, 3)
-        country: col_text(row, 4) ?? "UNKNOWN".clone()
-        country_source: col_text(row, 5) ?? "unknown".clone()
-        status: vmate_blood.core.db.models.status_from_db(col_text(row, 6) ?? "unknown".clone())
+        country: col_text(row, 4) ?? "UNKNOWN"
+        country_source: col_text(row, 5) ?? "unknown"
+        status: vmate_blood.core.db.models.status_from_db(col_text(row, 6) ?? "unknown")
         success_count: col_i64(row, 7)
         failure_count: col_i64(row, 8)
         skipped_count: col_i64(row, 9)
@@ -151,8 +151,8 @@ fn row_to_config(row: bsqlite.OutRow) -> vmate_blood.core.db.models.StoredConfig
         last_failure_at: col_text(row, 11)
         last_skipped_at: col_text(row, 12)
         last_error: col_text(row, 13)
-        created_at: col_text(row, 14) ?? "".clone()
-        updated_at: col_text(row, 15) ?? "".clone()
+        created_at: col_text(row, 14) ?? ""
+        updated_at: col_text(row, 15) ?? ""
     }
 }
 
@@ -206,7 +206,7 @@ pub fn list_recent(
     limit: Option<i64>,
     offset: i64,
 ) -> Vec<vmate_blood.core.db.models.StoredConfig> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let sql = "SELECT * FROM configs WHERE status = 'success'".clone()
+    let sql = "SELECT * FROM configs WHERE status = 'success'"
     let params = Vec.new<bsqlite.OwnedVal>()
     sql.push(filter_clause(country_filter, mut params))
     sql.push(" ORDER BY last_success_at DESC, success_count DESC")
@@ -225,9 +225,9 @@ pub fn list_recent(
 /// Append ` AND country IN (...)` for a non-empty filter, binding codes.
 fn filter_clause(country_filter: vmate_blood.core.filter.CountryFilter, mut params: Vec<bsqlite.OwnedVal>) -> str {
     if vmate_blood.core.filter.is_empty(country_filter) {
-        return "".clone()
+        return ""
     }
-    let sql = " AND country IN (".clone()
+    let sql = " AND country IN ("
     let codes = vmate_blood.core.filter.codes(country_filter)
     let first = true
     for code in codes {
@@ -250,7 +250,7 @@ pub fn connect_candidates(
     cooldown_secs: u64,
 ) -> Vec<vmate_blood.core.db.models.StoredConfig> needs { std.sys.Fs } fails { bsqlite.Error } {
     let text = "SELECT * FROM configs WHERE status = 'success' AND (last_failure_at IS NULL OR
-               last_failure_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1))".clone()
+               last_failure_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1))"
     let params = Vec.new<bsqlite.OwnedVal>()
     let offset = "-$cooldown_secs seconds"
     params.push(bsqlite.OwnedVal.Text(std.bytes.of_str(offset)))
@@ -280,8 +280,8 @@ pub fn count_configs(mut repo: Repo, status: vmate_blood.core.db.models.ConfigSt
 pub fn journal_mode(mut repo: Repo) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
     let set = repo.db.query("PRAGMA journal_mode")?
     match set.rows.get_view(0) {
-        .Some(row) => col_text(row, 0) ?? "unknown".clone()
-        .None => "unknown".clone()
+        .Some(row) => col_text(row, 0) ?? "unknown"
+        .None => "unknown"
     }
 }
 
@@ -369,7 +369,7 @@ pub fn get_cached_country_by_ip(mut repo: Repo, ip: str) -> Option<vmate_blood.c
     let set = repo.db.query_params("SELECT country FROM ip_country_cache WHERE ip = ?1", [bind_text(ip)])?
     match set.rows.get_view(0) {
         .Some(row) => {
-            let text = col_text(row, 0) ?? "".clone()
+            let text = col_text(row, 0) ?? ""
             let parsed = vmate_blood.core.country.parse_or_unknown(text)
             if vmate_blood.core.country.is_unknown(parsed) {
                 .None

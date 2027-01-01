@@ -33,7 +33,7 @@ pub fn run(
     vmate_blood.core.system.killer.ProcessKiller,
     vmate_blood.core.system.killer.ProcessRegistry,
 } {
-    let elevated = vmate_blood.cli.commands.connect.require_elevation("run OpenVPN tests and connections".clone(), settings.no_elevate)
+    let elevated = vmate_blood.cli.commands.connect.require_elevation("run OpenVPN tests and connections", settings.no_elevate)
     match elevated {
         .Err(message) => { return .Err(message) }
         .Ok(()) => {}

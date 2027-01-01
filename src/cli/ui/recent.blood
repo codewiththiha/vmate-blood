@@ -10,7 +10,7 @@ namespace vmate_blood.cli.ui.recent
 
 /// The footnote hint row, exactly as the Rust screen draws it.
 pub fn hint_text() -> str {
-    "Enter/click: copy path | c: copy | /: filter | up/down: move | q: quit".clone()
+    "Enter/click: copy path | c: copy | /: filter | up/down: move | q: quit"
 }
 
 /// The whole list state: entries, the filtered view, and the status line.
@@ -79,9 +79,9 @@ pub fn new_model(move entries: Vec<vmate_blood.core.db.models.StoredConfig>) -> 
         visible: Vec.new<u64>()
         selected: 0u64
         offset: 0u64
-        filter: "".clone()
+        filter: ""
         filter_input: false
-        status: "".clone()
+        status: ""
         status_ok: false
     }
     rebuild(mut m)
@@ -209,7 +209,7 @@ pub fn title_text(filter: str, filter_input: bool, count: u64) -> str {
 /// Handle one key event in filter-input mode; always rebuilds afterwards.
 fn filter_key(mut m: RecentModel, code: u32) {
     if code == terminal.KEY_ESCAPE {
-        m.filter = "".clone()
+        m.filter = ""
         m.filter_input = false
     } else if code == terminal.KEY_ENTER {
         m.filter_input = false
@@ -312,7 +312,7 @@ fn paint_row(mut v: tui.View<u8>, entry: vmate_blood.core.db.models.StoredConfig
     let cyan_bold = tui.Style { foreground: ui.tokens.PackedColor.ansi(6u8), bold: true }
     let gray = tui.Style { foreground: ui.tokens.PackedColor.ansi(8u8), bold: selected }
     let plain = tui.Style { bold: selected }
-    let gutter = if selected { "> ".clone() } else { "  ".clone() }
+    let gutter = if selected { "> " } else { "  " }
     let country = country_text(entry.country.clone())
     let path = display_path(entry)
     let last = vmate_blood.cli.commands.recent.last_success_text(entry.last_success_at.clone())
@@ -392,8 +392,8 @@ pub fn run(move entries: Vec<vmate_blood.core.db.models.StoredConfig>) needs { s
         .None => false
     }
     let caps = terminal.caps_for_env(
-        std.sys.Env.var_non_empty("TERM") ?? "xterm".clone(),
-        std.sys.Env.var_non_empty("COLORTERM") ?? "".clone(),
+        std.sys.Env.var_non_empty("TERM") ?? "xterm",
+        std.sys.Env.var_non_empty("COLORTERM") ?? "",
         .None,
         std.sys.Env.var_non_empty("TERM_PROGRAM"),
         no_color,

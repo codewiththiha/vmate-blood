@@ -181,13 +181,13 @@ pub fn crash_action(
 pub fn failure_reason(outcome: vmate_blood.core.ovpn.process.ConnectOutcome) -> str {
     match outcome {
         .Error { keyword } => "connection error: $keyword".clone()
-        .RestartPause => "restart pause".clone()
-        .TimedOut => "connection timed out".clone()
-        .Exited => "openvpn exited before connecting".clone()
+        .RestartPause => "restart pause"
+        .TimedOut => "connection timed out"
+        .Exited => "openvpn exited before connecting"
         .LocalError { reason } => "local OpenVPN failure: $reason; relay history preserved".clone()
-        .Connected => "connected".clone()
-        .Cancelled => "cancelled".clone()
-        .Next => "next".clone()
+        .Connected => "connected"
+        .Cancelled => "cancelled"
+        .Next => "next"
     }
 }
 
@@ -231,7 +231,7 @@ pub fn spawn_failure_notice(error: str) -> str {
 
 /// The notice shown while the tunnel is torn down.
 pub fn disconnect_notice() -> str {
-    "Disconnecting OpenVPN...".clone()
+    "Disconnecting OpenVPN..."
 }
 
 /// How long one monitor read waits before the monitor re-checks the
@@ -316,7 +316,7 @@ fn run_queue(
                 connected: false
                 candidate: .Some(candidate.clone())
                 message: message
-                filter: "".clone()
+                filter: ""
             })
             reconnecting = false
             let args = vmate_blood.core.ovpn.process.connect_args(candidate.path.clone())
@@ -503,7 +503,7 @@ fn monitor_connected(
         connected: true
         candidate: .Some(candidate.clone())
         message: connected_message(candidate.country.clone())
-        filter: "".clone()
+        filter: ""
     })
     loop {
         if shutdown_requested(watcher, cancel) {

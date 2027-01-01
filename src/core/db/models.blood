@@ -19,9 +19,9 @@ pub enum ConfigStatus {
 /// The `status` column text for `s`.
 pub fn status_text(s: ConfigStatus) -> str {
     match s {
-        .Unknown => "unknown".clone()
-        .Success => "success".clone()
-        .Failed => "failed".clone()
+        .Unknown => "unknown"
+        .Success => "success"
+        .Failed => "failed"
     }
 }
 
@@ -54,11 +54,11 @@ pub enum CountrySource {
 /// The `country_source` column text for `s`.
 pub fn source_text(s: CountrySource) -> str {
     match s {
-        .Unknown => "unknown".clone()
-        .FileName => "filename".clone()
-        .RemoteHost => "remote_host".clone()
-        .IpApi => "ip_api".clone()
-        .Import => "import".clone()
+        .Unknown => "unknown"
+        .FileName => "filename"
+        .RemoteHost => "remote_host"
+        .IpApi => "ip_api"
+        .Import => "import"
     }
 }
 

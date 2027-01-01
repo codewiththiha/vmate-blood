@@ -24,7 +24,7 @@ pub fn errline(text: str) -> () needs { std.sys.Stdio } {
 
 /// The decimal text of `n`.
 pub fn u64_text(n: u64) -> str {
-    let out = "".clone()
+    let out = ""
     std.text.push_u64(mut out, n)
     out
 }
@@ -86,7 +86,7 @@ pub fn visible_len(s: str) -> u64 {
 
 /// One border line for the given column widths.
 fn border(widths: Vec<u64>) -> str {
-    let out = "+".clone()
+    let out = "+"
     let index = 0u64
     while index < widths.len() {
         let width = widths.get_cloned(index) ?? 0u64
@@ -108,8 +108,8 @@ fn row_line(cells: Vec<str>, widths: Vec<u64>) -> str {
     let index = 0u64
     while index < widths.len() {
         let width = widths.get_cloned(index) ?? 0u64
-        let cell = cells.get_cloned(index) ?? "".clone()
-        let padded = " ".clone()
+        let cell = cells.get_cloned(index) ?? ""
+        let padded = " "
         padded.push(cell)
         while visible_len(padded) < width + 1u64 {
             padded.push(" ")
@@ -127,7 +127,7 @@ pub fn table(headers: Vec<str>, rows: Vec<Vec<str>>) -> str {
     let widths = Vec.new<u64>()
     let h = 0u64
     while h < headers.len() {
-        let cell = headers.get_cloned(h) ?? "".clone()
+        let cell = headers.get_cloned(h) ?? ""
         widths.push(visible_len(cell))
         h = h + 1u64
     }
@@ -136,7 +136,7 @@ pub fn table(headers: Vec<str>, rows: Vec<Vec<str>>) -> str {
         let row = rows.get_cloned(r) ?? Vec.new<str>()
         let c = 0u64
         while c < row.len() && c < widths.len() {
-            let cell = row.get_cloned(c) ?? "".clone()
+            let cell = row.get_cloned(c) ?? ""
             let current = widths.get_cloned(c) ?? 0u64
             let shown = visible_len(cell)
             if shown > current {
@@ -146,7 +146,7 @@ pub fn table(headers: Vec<str>, rows: Vec<Vec<str>>) -> str {
         }
         r = r + 1u64
     }
-    let out = "".clone()
+    let out = ""
     out.push(border(widths.clone()))
     out.push(row_line(headers, widths.clone()))
     out.push(border(widths.clone()))
@@ -176,12 +176,12 @@ pub fn copy_text(text: str) -> Result<str, str> needs { std.sys.Stdio, std.sys.F
         payload.push(byte)
     }
     payload.push(7u8)
-    std.sys.Fs.write("/dev/tty".clone(), payload.clone()) catch {
+    std.sys.Fs.write("/dev/tty", payload.clone()) catch {
         _ => {
             std.sys.Stdio.write_out(payload.view_of()) catch {
-                _ => { return .Err("cannot open /dev/tty for OSC 52 copy".clone()) }
+                _ => { return .Err("cannot open /dev/tty for OSC 52 copy") }
             }
         }
     }
-    .Ok("OSC 52".clone())
+    .Ok("OSC 52")
 }

@@ -10,20 +10,20 @@ fn stored(path: str, country: str, successes: i64) -> vmate_blood.core.db.models
     vmate_blood.core.db.models.StoredConfig {
         id: 1i64
         path: path.clone()
-        path_sha256: "hash".clone()
+        path_sha256: "hash"
         remote_host: .None
         country: country.clone()
-        country_source: "filename".clone()
+        country_source: "filename"
         status: .Success
         success_count: successes
         failure_count: 0i64
         skipped_count: 0i64
-        last_success_at: .Some("2026-01-02T03:04:05.000Z".clone())
+        last_success_at: .Some("2026-01-02T03:04:05.000Z")
         last_failure_at: .None
         last_skipped_at: .None
         last_error: .None
-        created_at: "2026-01-02T03:04:05.000Z".clone()
-        updated_at: "2026-01-02T03:04:05.000Z".clone()
+        created_at: "2026-01-02T03:04:05.000Z"
+        updated_at: "2026-01-02T03:04:05.000Z"
     }
 }
 
@@ -49,9 +49,9 @@ fn click(row: u32) -> terminal.Event {
 /// The action as a short tag, for compact assertions.
 fn action_text(a: tui.Action) -> str {
     match a {
-        .None => "none".clone()
-        .Redraw => "redraw".clone()
-        .Quit => "quit".clone()
+        .None => "none"
+        .Redraw => "redraw"
+        .Quit => "quit"
     }
 }
 
@@ -74,7 +74,7 @@ test "recent model: initial state shows all, first selected" {
     assert m.visible.len() == 3u64
     assert m.selected == 0u64
     assert title_text(m.filter.clone(), m.filter_input, m.visible.len()) == " Recent Configs - 3 entries"
-    assert selected_path(clone_model(m)) == .Some("/configs/tokyo.ovpn".clone())
+    assert selected_path(clone_model(m)) == .Some("/configs/tokyo.ovpn")
 }
 
 test "recent keys: movement clamps at both ends" {
@@ -149,7 +149,7 @@ test "recent filter: path substring matches case-insensitively" {
         assert action_text(on_event(mut m, key(79u32, 0u8), [])) == "redraw"
         assert action_text(on_event(mut m, key(83u32, 0u8), [])) == "redraw"
         assert m.visible.len() == 1u64
-        assert selected_path(clone_model(m)) == .Some("/configs/osaka.ovpn".clone())
+        assert selected_path(clone_model(m)) == .Some("/configs/osaka.ovpn")
     }
 }
 

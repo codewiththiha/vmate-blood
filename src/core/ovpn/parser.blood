@@ -17,8 +17,8 @@ pub enum ParseError {
 /// Error text for a `ParseError`, matching the original messages.
 pub fn error_text(e: ParseError) -> str {
     match e {
-        .NoRemote => "config file contains no 'remote' directive".clone()
-        .Empty => "config file is empty".clone()
+        .NoRemote => "config file contains no 'remote' directive"
+        .Empty => "config file is empty"
         .Io { path } => "i/o error reading $path"
     }
 }

@@ -6,16 +6,16 @@ namespace vmate_blood.cli.settings
 
 /// A fixed environment with a tester HOME.
 fn test_env() -> std.sys.EnvMap {
-    std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
+    std.sys.EnvMap.from([("HOME", "/home/tester")]) ?? std.sys.EnvMap.empty()
 }
 
 /// A fixed environment carrying the vmate environment variables.
 fn vmate_env() -> std.sys.EnvMap {
     std.sys.EnvMap.from([
-        ("HOME".clone(), "/home/tester".clone()),
-        ("VMATE_DB".clone(), "/tmp/env-db.sqlite".clone()),
-        ("VMATE_OPENVPN_BIN".clone(), "/usr/local/bin/openvpn".clone()),
-        ("IPINFO_TOKEN".clone(), "env-token".clone()),
+        ("HOME", "/home/tester"),
+        ("VMATE_DB", "/tmp/env-db.sqlite"),
+        ("VMATE_OPENVPN_BIN", "/usr/local/bin/openvpn"),
+        ("IPINFO_TOKEN", "env-token"),
     ]) ?? std.sys.EnvMap.empty()
 }
 
@@ -25,7 +25,7 @@ fn base_cli(move filter: Vec<str>, move db: Option<str>) -> vmate_blood.cli.args
         verbose: 0u32
         filter: filter
         db: db
-        openvpn_bin: "openvpn".clone()
+        openvpn_bin: "openvpn"
         killall: false
         no_elevate: false
         ipinfo_token: .None
@@ -36,11 +36,11 @@ fn base_cli(move filter: Vec<str>, move db: Option<str>) -> vmate_blood.cli.args
 
 test "settings: bad filter carries the hint text" {
     provide { std.sys.Env.Fixed(test_env()), std.sys.MemFs, std.sys.SystemProcess } {
-        let cli = base_cli(["J".clone()], .None)
+        let cli = base_cli(["J"], .None)
         let got = try from_cli(cli)
         let text = match got {
             .Ok(_) => { std.test.fail_msg("expected a settings error")
-                "".clone() }
+                "" }
             .Err(e) => error_text(e)
         }
         assert text.contains("hint:")
@@ -50,12 +50,12 @@ test "settings: bad filter carries the hint text" {
 
 test "settings: explicit db path expands tilde" {
     provide { std.sys.Env.Fixed(test_env()), std.sys.MemFs, std.sys.SystemProcess } {
-        let cli = base_cli(Vec.new<str>(), .Some("~/custom.db".clone()))
+        let cli = base_cli(Vec.new<str>(), .Some("~/custom.db"))
         let got = try from_cli(cli)
         let path = match got {
             .Ok(s) => s.db_path.clone()
             .Err(e) => { std.test.fail_msg(error_text(e))
-                "".clone() }
+                "" }
         }
         assert path == "/home/tester/custom.db"
     }
@@ -67,10 +67,10 @@ test "settings: flags pass through and default db path resolves" {
             verbose: 2u32
             filter: Vec.new<str>()
             db: .None
-            openvpn_bin: "/opt/custom-openvpn".clone()
+            openvpn_bin: "/opt/custom-openvpn"
             killall: true
             no_elevate: true
-            ipinfo_token: .Some("tok".clone())
+            ipinfo_token: .Some("tok")
             save_defaults: true
             command: .Doctor
         }
@@ -80,7 +80,7 @@ test "settings: flags pass through and default db path resolves" {
                 assert s.openvpn_bin == "/opt/custom-openvpn"
                 assert s.killall_enabled
                 assert s.no_elevate
-                assert (s.ipinfo_token ?? "".clone()) == "tok"
+                assert (s.ipinfo_token ?? "") == "tok"
                 assert s.save_defaults
                 assert s.db_path.contains("vmate.db")
             }
@@ -98,7 +98,7 @@ test "settings: env vars feed db, openvpn bin and ipinfo token" {
             .Ok(s) => {
                 assert s.db_path == "/tmp/env-db.sqlite"
                 assert s.openvpn_bin == "/usr/local/bin/openvpn"
-                assert (s.ipinfo_token ?? "".clone()) == "env-token"
+                assert (s.ipinfo_token ?? "") == "env-token"
             }
             .Err(e) => { std.test.fail_msg(error_text(e))
                 () }
@@ -111,11 +111,11 @@ test "settings: explicit flags win over env vars" {
         let cli = vmate_blood.cli.args.Cli {
             verbose: 0u32
             filter: Vec.new<str>()
-            db: .Some("/tmp/flag-db.sqlite".clone())
-            openvpn_bin: "/opt/openvpn".clone()
+            db: .Some("/tmp/flag-db.sqlite")
+            openvpn_bin: "/opt/openvpn"
             killall: false
             no_elevate: false
-            ipinfo_token: .Some("flag-token".clone())
+            ipinfo_token: .Some("flag-token")
             save_defaults: false
             command: .Doctor
         }
@@ -124,7 +124,7 @@ test "settings: explicit flags win over env vars" {
             .Ok(s) => {
                 assert s.db_path == "/tmp/flag-db.sqlite"
                 assert s.openvpn_bin == "/opt/openvpn"
-                assert (s.ipinfo_token ?? "".clone()) == "flag-token"
+                assert (s.ipinfo_token ?? "") == "flag-token"
             }
             .Err(e) => { std.test.fail_msg(error_text(e))
                 () }

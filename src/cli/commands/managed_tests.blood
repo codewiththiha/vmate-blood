@@ -7,30 +7,30 @@ namespace vmate_blood.cli.commands.managed
 
 /// A fixed environment for the platform gate.
 fn test_env() -> std.sys.EnvMap {
-    std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
+    std.sys.EnvMap.from([("HOME", "/home/tester")]) ?? std.sys.EnvMap.empty()
 }
 
 test "uuid: canonical form accepted, lookalikes rejected" {
-    assert validate_uuid("01234567-89ab-cdef-0123-456789abcdef".clone())
-    assert !validate_uuid("--help".clone())
-    assert !validate_uuid("vpn name".clone())
-    assert !validate_uuid("01234567-89ab-cdef-0123-456789abcdeg".clone())
-    assert !validate_uuid("01234567-89ab-cdef-0123-456789abcde".clone())
-    assert !validate_uuid("0123456789ab-cdef-0123-456789abcdef".clone())
-    assert !validate_uuid("".clone())
+    assert validate_uuid("01234567-89ab-cdef-0123-456789abcdef")
+    assert !validate_uuid("--help")
+    assert !validate_uuid("vpn name")
+    assert !validate_uuid("01234567-89ab-cdef-0123-456789abcdeg")
+    assert !validate_uuid("01234567-89ab-cdef-0123-456789abcde")
+    assert !validate_uuid("0123456789ab-cdef-0123-456789abcdef")
+    assert !validate_uuid("")
 }
 
 test "listing: the uuid line matches after trimming" {
-    let uuid = "01234567-89ab-cdef-0123-456789abcdef".clone()
-    let listing = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\n 01234567-89ab-cdef-0123-456789abcdef \nffffffff-1111-2222-3333-444444444444\n".clone()
+    let uuid = "01234567-89ab-cdef-0123-456789abcdef"
+    let listing = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\n 01234567-89ab-cdef-0123-456789abcdef \nffffffff-1111-2222-3333-444444444444\n"
     assert lists_profile(listing.clone(), uuid.clone())
-    assert !lists_profile(listing.clone(), "99999999-8888-7777-6666-555555555555".clone())
-    assert !lists_profile("".clone(), uuid.clone())
+    assert !lists_profile(listing.clone(), "99999999-8888-7777-6666-555555555555")
+    assert !lists_profile("", uuid.clone())
 }
 
 test "run: refuses off Linux before touching nmcli" {
     provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, vmate_blood.core.connect.host.ConnectHost.Quiet, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Fixed, std.sys.Signals.Live, std.sys.Stdio.Capture } {
-        let args = vmate_blood.cli.args.ManagedArgs { uuid: "01234567-89ab-cdef-0123-456789abcdef".clone() }
+        let args = vmate_blood.cli.args.ManagedArgs { uuid: "01234567-89ab-cdef-0123-456789abcdef" }
         let outcome = run(args)
         match outcome {
             .Err(message) => {

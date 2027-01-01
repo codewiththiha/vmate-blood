@@ -8,11 +8,11 @@ namespace vmate_blood.core.ovpn.process
 
 test "process: test args include safety flags" {
     let args = test_args("/tmp/a.ovpn")
-    let flag_a = "--route-noexec".clone()
-    let flag_b = "--ifconfig-noexec".clone()
-    let flag_c = "--nobind".clone()
-    let flag_d = "--auth-nocache".clone()
-    let flag_e = "/tmp/a.ovpn".clone()
+    let flag_a = "--route-noexec"
+    let flag_b = "--ifconfig-noexec"
+    let flag_c = "--nobind"
+    let flag_d = "--auth-nocache"
+    let flag_e = "/tmp/a.ovpn"
     let has_a = args.contains(flag_a)
     let has_b = args.contains(flag_b)
     let has_c = args.contains(flag_c)
@@ -34,15 +34,15 @@ test "process: connect args are config only" {
 
 test "process: monitor success" {
     let lines = Vec.new<str>()
-    lines.push("note".clone())
-    lines.push("Initialization Sequence Completed".clone())
+    lines.push("note")
+    lines.push("Initialization Sequence Completed")
     let out = monitor_collected(lines)
     assert out == .Success
 }
 
 test "process: monitor error keyword" {
     let lines = Vec.new<str>()
-    lines.push("AUTH_FAILED".clone())
+    lines.push("AUTH_FAILED")
     let out = monitor_collected(lines)
     let matched = match out {
         .Error { keyword } => keyword == "AUTH_FAILED"
@@ -53,7 +53,7 @@ test "process: monitor error keyword" {
 
 test "process: monitor local failure wins" {
     let lines = Vec.new<str>()
-    lines.push("Options error: bad".clone())
+    lines.push("Options error: bad")
     let out = monitor_collected(lines)
     let matched = match out {
         .LocalError { reason } => reason.contains("Options error")
@@ -64,20 +64,20 @@ test "process: monitor local failure wins" {
 
 test "process: monitor restart pause" {
     let lines = Vec.new<str>()
-    lines.push("Restart pause, 5 second(s)".clone())
+    lines.push("Restart pause, 5 second(s)")
     let out = monitor_collected(lines)
     assert out == .RestartPause
 }
 
 test "process: monitor exited when stream closes" {
     let lines = Vec.new<str>()
-    lines.push("anything".clone())
+    lines.push("anything")
     let out = monitor_collected(lines)
     assert out == .Exited
 }
 
 test "process: connect outcome maps success" {
-    let got = connect_outcome_with_user(.Some("Initialization Sequence Completed".clone()), false, false)
+    let got = connect_outcome_with_user(.Some("Initialization Sequence Completed"), false, false)
     let matched = match got {
         .Some(.Connected) => true
         _ => false
@@ -86,7 +86,7 @@ test "process: connect outcome maps success" {
 }
 
 test "process: connect quit wins over line" {
-    let got = connect_outcome_with_user(.Some("Initialization Sequence Completed".clone()), false, true)
+    let got = connect_outcome_with_user(.Some("Initialization Sequence Completed"), false, true)
     let matched = match got {
         .Some(.Cancelled) => true
         _ => false
@@ -95,7 +95,7 @@ test "process: connect quit wins over line" {
 }
 
 test "process: connect next wins over line" {
-    let got = connect_outcome_with_user(.Some("note".clone()), true, false)
+    let got = connect_outcome_with_user(.Some("note"), true, false)
     let matched = match got {
         .Some(.Next) => true
         _ => false
@@ -115,8 +115,8 @@ test "process: connect exit on closed stream" {
 test "process: a spawned child reports its output" {
     provide { std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Live, vmate_blood.core.system.killer.ProcessKiller.Real } {
         let args = Vec.new<str>()
-        args.push("-c".clone())
-        args.push("echo 'Initialization Sequence Completed'".clone())
+        args.push("-c")
+        args.push("echo 'Initialization Sequence Completed'")
         let handle = spawn_openvpn("sh", args)?
         let lines = read_lines(mut handle, 3000000000u64)
         let text = std.text.join(lines, "\n")
@@ -134,8 +134,8 @@ test "process: a spawned child reports its output" {
 test "process: a handshake failure is recognised" {
     provide { std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Live, vmate_blood.core.system.killer.ProcessKiller.Real } {
         let args = Vec.new<str>()
-        args.push("-c".clone())
-        args.push("echo AUTH_FAILED".clone())
+        args.push("-c")
+        args.push("echo AUTH_FAILED")
         let handle = spawn_openvpn("sh", args)?
         let lines = read_lines(mut handle, 3000000000u64)
         let text = std.text.join(lines, "\n")
@@ -152,8 +152,8 @@ test "process: a handshake failure is recognised" {
 test "process: a running child is killed" {
     provide { std.sys.SystemProcess, std.sys.ProcSys, std.sys.Clock.Live, vmate_blood.core.system.killer.ProcessKiller.Real } {
         let args = Vec.new<str>()
-        args.push("-c".clone())
-        args.push("sleep 30".clone())
+        args.push("-c")
+        args.push("sleep 30")
         let handle = spawn_openvpn("sh", args)?
         let child_pid = pid(handle)
         assert child_pid > 0u32

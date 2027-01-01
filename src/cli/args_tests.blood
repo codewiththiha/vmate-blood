@@ -12,9 +12,9 @@ test "cli: parse scan with filter and dir" {
     assert parsed.filter[1] == "KR"
     let scanned = match parsed.command {
         .Scan(a) => a.clone()
-        _ => ScanArgs { dir: .None, provider: "".clone(), proto: "".clone(), limit: .None, timeout_secs: .None, max: .None, modify: false, backup: false, export: .None, no_save: false }
+        _ => ScanArgs { dir: .None, provider: "", proto: "", limit: .None, timeout_secs: .None, max: .None, modify: false, backup: false, export: .None, no_save: false }
     }
-    assert (scanned.dir ?? "".clone()) == "/tmp/configs"
+    assert (scanned.dir ?? "") == "/tmp/configs"
     assert scanned.provider == "vpn-gate"
     assert scanned.proto == "udp"
     assert !scanned.modify
@@ -35,7 +35,7 @@ test "cli: parse export default out" {
     let parsed = cli.parse<Cli>(["export"])?
     let exported = match parsed.command {
         .Export(a) => a.clone()
-        _ => ExportArgs { out: "".clone() }
+        _ => ExportArgs { out: "" }
     }
     assert exported.out == "./exported"
 }
@@ -60,7 +60,7 @@ test "cli: parse doctor and managed" {
     let managed = cli.parse<Cli>(["managed", "uuid-123"])?
     let uuid = match managed.command {
         .Managed(a) => a.uuid.clone()
-        _ => "".clone()
+        _ => ""
     }
     assert uuid == "uuid-123"
 }

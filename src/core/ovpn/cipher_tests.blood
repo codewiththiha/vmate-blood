@@ -15,7 +15,7 @@ test "cipher: replaces old cipher" {
         let path = "/tmp/cipher-replace.ovpn"
         seed(path, "client\ncipher AES-128-CBC\ndev tun\n")
         assert (modify_config_cipher(path)?) == .Modified
-        let content = std.sys.Fs.read_text(path) ?? "".clone()
+        let content = std.sys.Fs.read_text(path) ?? ""
         assert content.starts_with("#MODIFIED\n")
         assert content.contains(NEW_CIPHER)
         assert !content.contains(OLD_CIPHER)
@@ -36,7 +36,7 @@ test "cipher: no change when cipher absent" {
         let path = "/tmp/cipher-absent.ovpn"
         seed(path, "dev tun\n")
         assert (modify_config_cipher(path)?) == .NoChangeNeeded
-        assert (std.sys.Fs.read_text(path) ?? "".clone()) == "dev tun\n"
+        assert (std.sys.Fs.read_text(path) ?? "") == "dev tun\n"
     }
 }
 
@@ -45,7 +45,7 @@ test "cipher: preserves crlf" {
         let path = "/tmp/cipher-crlf.ovpn"
         seed(path, "client\r\ncipher AES-128-CBC\r\ndev tun\r\n")
         assert (modify_config_cipher(path)?) == .Modified
-        let content = std.sys.Fs.read_text(path) ?? "".clone()
+        let content = std.sys.Fs.read_text(path) ?? ""
         assert content.starts_with("#MODIFIED\r\n")
         assert content.contains("dev tun\r\n")
     }

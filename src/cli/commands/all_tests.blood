@@ -18,7 +18,7 @@ pub layer AllFakeTester: vmate_blood.core.ovpn.process.VpnTester {
     }
 
     fn binary() -> str {
-        "scripted".clone()
+        "scripted"
     }
 
     fn set_binary(bin: str) {
@@ -31,19 +31,19 @@ fn captured() -> str needs { std.sys.Stdio.CaptureControl, std.test.Asserts } {
     match got {
         .Ok(text) => text
         .Err(_) => { std.test.fail_msg("capture stdout")
-            "".clone() }
+            "" }
     }
 }
 
 /// A fixed environment with a tester HOME.
 fn test_env() -> std.sys.EnvMap {
-    std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
+    std.sys.EnvMap.from([("HOME", "/home/tester")]) ?? std.sys.EnvMap.empty()
 }
 
 /// A filter holding just JP.
 fn jp_filter() -> vmate_blood.core.filter.CountryFilter {
     let values = Vec.new<str>()
-    values.push("JP".clone())
+    values.push("JP")
     vmate_blood.core.filter.from_args(values) catch { _ => { return vmate_blood.core.filter.new() } }
 }
 
@@ -51,7 +51,7 @@ fn jp_filter() -> vmate_blood.core.filter.CountryFilter {
 fn test_settings(db_path: str, filter: vmate_blood.core.filter.CountryFilter, save_defaults: bool) -> vmate_blood.cli.settings.Settings {
     vmate_blood.cli.settings.Settings {
         db_path: db_path.clone()
-        openvpn_bin: "openvpn".clone()
+        openvpn_bin: "openvpn"
         killall_enabled: false
         no_elevate: true
         ipinfo_token: .None
@@ -64,8 +64,8 @@ fn test_settings(db_path: str, filter: vmate_blood.core.filter.CountryFilter, sa
 fn scan_args(dir: Option<str>) -> vmate_blood.cli.args.ScanArgs {
     vmate_blood.cli.args.ScanArgs {
         dir: dir.clone()
-        provider: "vpn-gate".clone()
-        proto: "udp".clone()
+        provider: "vpn-gate"
+        proto: "udp"
         limit: .None
         timeout_secs: .None
         max: .None
@@ -98,11 +98,11 @@ fn seed(dir: str, name: str) needs { std.sys.Fs, std.test.Asserts } {
 
 test "save-defaults: persists both scan and connect flags" {
     provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, vmate_blood.core.connect.host.ConnectHost.Quiet, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, AllFakeTester, vmate_blood.core.scan.report.ScanProgress.Silent, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
-        let settings = test_settings("/tmp/vmateb-all-save.db".clone(), vmate_blood.core.filter.new(), true)
+        let settings = test_settings("/tmp/vmateb-all-save.db", vmate_blood.core.filter.new(), true)
         let scan = vmate_blood.cli.args.ScanArgs {
             dir: .None
-            provider: "vpn-gate".clone()
-            proto: "udp".clone()
+            provider: "vpn-gate"
+            proto: "udp"
             limit: .None
             timeout_secs: .None
             max: .Some(2u64)
@@ -126,7 +126,7 @@ test "save-defaults: persists both scan and connect flags" {
             .Ok(()) => {}
             .Err(message) => { std.test.fail_msg("run failed: $message") }
         }
-        let path = vmate_blood.core.paths.settings_path() catch { _ => { "".clone() } }
+        let path = vmate_blood.core.paths.settings_path() catch { _ => { "" } }
         assert path.contains("/home/tester/")
         let loaded = vmate_blood.core.settings.load_from(path.clone())
         assert loaded.max_workers == .Some(2u64)
@@ -139,10 +139,10 @@ test "save-defaults: persists both scan and connect flags" {
 
 test "no-connect: stops after the scan report" {
     provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, vmate_blood.core.connect.host.ConnectHost.Quiet, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, AllFakeTester, vmate_blood.core.scan.report.ScanProgress.Silent, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
-        seed("/tmp/vmateb-all-nc".clone(), "jp_one.ovpn".clone())
-        let settings = test_settings("/tmp/vmateb-all-nc.db".clone(), vmate_blood.core.filter.new(), false)
+        seed("/tmp/vmateb-all-nc", "jp_one.ovpn")
+        let settings = test_settings("/tmp/vmateb-all-nc.db", vmate_blood.core.filter.new(), false)
         let args = vmate_blood.cli.args.AllArgs {
-            scan: scan_args(.Some("/tmp/vmateb-all-nc".clone()))
+            scan: scan_args(.Some("/tmp/vmateb-all-nc"))
             connect: connect_args()
             no_connect: true
         }
@@ -160,10 +160,10 @@ test "no-connect: stops after the scan report" {
 
 test "empty matches: ends with the no-match message" {
     provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, vmate_blood.core.connect.host.ConnectHost.Quiet, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, AllFakeTester, vmate_blood.core.scan.report.ScanProgress.Silent, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
-        seed("/tmp/vmateb-all-empty".clone(), "jp_fail.ovpn".clone())
-        let settings = test_settings("/tmp/vmateb-all-empty.db".clone(), jp_filter(), false)
+        seed("/tmp/vmateb-all-empty", "jp_fail.ovpn")
+        let settings = test_settings("/tmp/vmateb-all-empty.db", jp_filter(), false)
         let args = vmate_blood.cli.args.AllArgs {
-            scan: scan_args(.Some("/tmp/vmateb-all-empty".clone()))
+            scan: scan_args(.Some("/tmp/vmateb-all-empty"))
             connect: connect_args()
             no_connect: false
         }

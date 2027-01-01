@@ -6,7 +6,7 @@ namespace vmate_blood.cli.commands.doctor
 
 /// A fixed environment with a test home directory.
 fn test_env() -> std.sys.EnvMap {
-    std.sys.EnvMap.from([("HOME".clone(), "/tmp/home".clone())]) ?? std.sys.EnvMap.empty()
+    std.sys.EnvMap.from([("HOME", "/tmp/home")]) ?? std.sys.EnvMap.empty()
 }
 
 /// Everything the capture layer recorded on stdout.
@@ -15,15 +15,15 @@ fn captured() -> str needs { std.sys.Stdio.CaptureControl, std.test.Asserts } {
     match got {
         .Ok(text) => text
         .Err(_) => { std.test.fail_msg("capture")
-            "".clone() }
+            "" }
     }
 }
 
 /// The settings the doctor tests inspect.
 fn test_settings() -> vmate_blood.cli.settings.Settings {
     vmate_blood.cli.settings.Settings {
-        db_path: "/tmp/doctor-test.db".clone()
-        openvpn_bin: "openvpn".clone()
+        db_path: "/tmp/doctor-test.db"
+        openvpn_bin: "openvpn"
         killall_enabled: false
         no_elevate: false
         ipinfo_token: .None
@@ -35,12 +35,12 @@ fn test_settings() -> vmate_blood.cli.settings.Settings {
 /// The status of the row labelled `label`, or empty when absent.
 fn status_of(rows: Vec<Vec<str>>, label: str) -> str {
     for row in rows {
-        let name = row.get_cloned(0u64) ?? "".clone()
+        let name = row.get_cloned(0u64) ?? ""
         if name == label {
-            return row.get_cloned(1u64) ?? "".clone()
+            return row.get_cloned(1u64) ?? ""
         }
     }
-    "".clone()
+    ""
 }
 
 test "doctor: checks list fifteen rows in the original order" {
@@ -48,7 +48,7 @@ test "doctor: checks list fifteen rows in the original order" {
         let rows = checks(test_settings())
         assert rows.len() == 15u64
         let first = rows.get_cloned(0u64) ?? Vec.new<str>()
-        assert (first.get_cloned(0u64) ?? "".clone()) == "OpenVPN binary (openvpn)"
+        assert (first.get_cloned(0u64) ?? "") == "OpenVPN binary (openvpn)"
         assert status_of(rows.clone(), "WAL mode") == "ok"
         assert status_of(rows.clone(), "DB success count") == "0"
         assert status_of(rows.clone(), "DB failed count") == "0"

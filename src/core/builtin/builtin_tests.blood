@@ -25,7 +25,7 @@ test "builtin: enumerate builds one config per remote" {
 }
 
 test "builtin: remote line parses host and port" {
-    let hp = remote_host_port("remote public-vpn-38.opengw.net 1195") ?? ("".clone(), "".clone())
+    let hp = remote_host_port("remote public-vpn-38.opengw.net 1195") ?? ("", "")
     assert hp.0 == "public-vpn-38.opengw.net"
     assert hp.1 == "1195"
     assert remote_host_port("remote host").is_none()
@@ -37,7 +37,7 @@ test "builtin: remote line parses host and port" {
 test "builtin: build config substitutes header and appends key" {
     let cfg = BuiltinConfig {
         provider: Provider.VpnGate
-        remote: "remote example.net 1194".clone()
+        remote: "remote example.net 1194"
         proto: Proto.Tcp
     }
     let text = build_config(cfg)
@@ -53,13 +53,13 @@ test "builtin: materialize writes generated file once" {
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.SystemProcess } {
         let cfg = BuiltinConfig {
             provider: Provider.VpnGate
-            remote: "remote example.net 1194".clone()
+            remote: "remote example.net 1194"
             proto: Proto.Udp
         }
         let dir = "/tmp/builtin-materialize"
-        let path = vmate_blood.core.builtin.storage.materialize(cfg.clone(), dir) ?? "".clone()
+        let path = vmate_blood.core.builtin.storage.materialize(cfg.clone(), dir) ?? ""
         assert path.ends_with("/example.net-1194.ovpn")
-        let content = std.sys.Fs.read_text(path.clone()) ?? "".clone()
+        let content = std.sys.Fs.read_text(path.clone()) ?? ""
         assert content == build_config(cfg)
     }
 }
@@ -100,14 +100,14 @@ test "builtin: UDP and TCP enumeration are unique and typed" {
 }
 
 fn builtin_test_env() -> std.sys.EnvMap {
-    std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
+    std.sys.EnvMap.from([("HOME", "/home/tester")]) ?? std.sys.EnvMap.empty()
 }
 
 test "builtin: paths reconstruct identity and export names" {
     provide { std.sys.Env.Fixed(builtin_test_env()) } {
-        let base = vmate_blood.core.paths.builtin_dir() ?? "".clone()
+        let base = vmate_blood.core.paths.builtin_dir() ?? ""
         let path = std.path.join(base, "vpn-gate/tcp/public-vpn-38.opengw.net-1195.ovpn")
-        assert (display_name(path.clone()) ?? "".clone()) == "public-vpn-38.opengw.net-1195"
+        assert (display_name(path.clone()) ?? "") == "public-vpn-38.opengw.net-1195"
         match builtin_from_path(path.clone()) {
             .Some(cfg) => {
                 assert cfg.provider == Provider.VpnGate
@@ -116,9 +116,9 @@ test "builtin: paths reconstruct identity and export names" {
             }
             .None => { std.test.fail_msg("builtin identity") }
         }
-        assert (export_name(path.clone(), "JP") ?? "".clone()) == "vpn-gate_public-vpn-38.opengw.net-1195_JP.ovpn"
-        assert display_name("/tmp/foo.ovpn".clone()).is_none()
-        assert export_name("/tmp/foo.ovpn".clone(), "JP").is_none()
+        assert (export_name(path.clone(), "JP") ?? "") == "vpn-gate_public-vpn-38.opengw.net-1195_JP.ovpn"
+        assert display_name("/tmp/foo.ovpn").is_none()
+        assert export_name("/tmp/foo.ovpn", "JP").is_none()
         let bad = std.path.join(base, "vpn-gate/udp/just-a-host.ovpn")
         assert export_name(bad, "JP").is_none()
     }
@@ -127,7 +127,7 @@ test "builtin: paths reconstruct identity and export names" {
 fn storage_test_config() -> BuiltinConfig {
     BuiltinConfig {
         provider: Provider.VpnGate
-        remote: "remote example.net 1194".clone()
+        remote: "remote example.net 1194"
         proto: Proto.Udp
     }
 }
@@ -160,7 +160,7 @@ test "builtin: storage reuses matching read-only config" {
         let cfg = storage_test_config()
         let path = vmate_blood.core.builtin.storage.materialize(cfg.clone(), root.clone())?
         let chmod_args = Vec.new<str>()
-        chmod_args.push("444".clone())
+        chmod_args.push("444")
         chmod_args.push(path.clone())
         assert storage_command_ok("chmod", chmod_args)
         let before = std.sys.Fs.stat(path.clone())?
@@ -171,7 +171,7 @@ test "builtin: storage reuses matching read-only config" {
         assert before.inode_hi == after.inode_hi
         assert before.dev == after.dev
         assert before.modified == after.modified
-        assert (std.sys.Fs.read_text(path.clone()) ?? "".clone()) == build_config(cfg)
+        assert (std.sys.Fs.read_text(path.clone()) ?? "") == build_config(cfg)
     }
 }
 
@@ -185,7 +185,7 @@ test "builtin: storage atomically replaces stale read-only config" {
         let path = vmate_blood.core.builtin.storage.materialize(cfg.clone(), root.clone())?
         std.sys.Fs.write(path.clone(), std.bytes.of_str("old generated config")) ?? std.test.fail_msg("seed stale")
         let chmod_args = Vec.new<str>()
-        chmod_args.push("444".clone())
+        chmod_args.push("444")
         chmod_args.push(path.clone())
         assert storage_command_ok("chmod", chmod_args)
         let before = std.sys.Fs.stat(path.clone())?
@@ -193,7 +193,7 @@ test "builtin: storage atomically replaces stale read-only config" {
         assert replaced == path
         let after = std.sys.Fs.stat(path.clone())?
         assert before.inode != after.inode || before.inode_hi != after.inode_hi || before.dev != after.dev
-        assert (std.sys.Fs.read_text(path.clone()) ?? "".clone()) == build_config(cfg)
+        assert (std.sys.Fs.read_text(path.clone()) ?? "") == build_config(cfg)
     }
 }
 
@@ -209,7 +209,7 @@ test "builtin: storage refuses generated-file symlink" {
         std.sys.Fs.write(target.clone(), std.bytes.of_str("original")) ?? std.test.fail_msg("seed target")
         std.sys.Fs.remove(path.clone()) ?? std.test.fail_msg("remove generated")
         let link_args = Vec.new<str>()
-        link_args.push("-s".clone())
+        link_args.push("-s")
         link_args.push(target.clone())
         link_args.push(path.clone())
         assert storage_command_ok("ln", link_args)
@@ -223,7 +223,7 @@ test "builtin: storage refuses generated-file symlink" {
                 }
             }
         }
-        assert (std.sys.Fs.read_text(target.clone()) ?? "".clone()) == "original"
+        assert (std.sys.Fs.read_text(target.clone()) ?? "") == "original"
         let link_stat = std.sys.Fs.lstat(path.clone())?
         assert link_stat.kind is std.sys.FileKind.Symlink
     }

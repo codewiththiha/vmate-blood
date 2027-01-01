@@ -59,7 +59,7 @@ pub fn error_text(e: RootError) -> str {
 /// The key part of a `KEY=value` assignment.
 pub fn key_of(assignment: str) -> str {
     let parts = assignment.split("=")
-    parts.get_cloned(0) ?? "".clone()
+    parts.get_cloned(0) ?? ""
 }
 
 /// Whether the current process runs as uid 0.
@@ -154,8 +154,8 @@ pub fn repair_ownership(path: str) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
 /// a stock sudoers file, where `-E` would be refused.
 pub fn elevate_args(exe: str, args: Vec<str>) -> Vec<str> needs { std.sys.Env } {
     let out = Vec.new<str>()
-    out.push("sudo".clone())
-    out.push("env".clone())
+    out.push("sudo")
+    out.push("env")
     for assignment in carried_environment() {
         out.push(assignment.clone())
     }
@@ -169,11 +169,11 @@ pub fn elevate_args(exe: str, args: Vec<str>) -> Vec<str> needs { std.sys.Env } 
 /// One-line privilege status for the `doctor` command.
 pub fn root_summary() -> str needs { std.sys.Env } {
     if !is_root() {
-        return "no".clone()
+        return "no"
     }
     match sudo_user() {
         .Some(user) => "yes (elevated via sudo as $user)".clone()
-        .None => "yes".clone()
+        .None => "yes"
     }
 }
 
@@ -202,7 +202,7 @@ pub fn elevation_disabled(no_elevate: bool) -> bool needs { std.sys.Env } {
 /// permitted.
 pub fn require_root_for(context: str, no_elevate: bool) -> Result<str, RootError> needs { std.sys.Env, std.sys.Stdio } {
     if is_root() {
-        return .Ok("ok".clone())
+        return .Ok("ok")
     }
     if elevation_disabled(no_elevate) {
         return .Ok("warn: running without root privileges to $context; OpenVPN will likely fail".clone())
@@ -213,5 +213,5 @@ pub fn require_root_for(context: str, no_elevate: bool) -> Result<str, RootError
     if !interactive() {
         return .Err(.NotInteractive)
     }
-    .Ok("elevate".clone())
+    .Ok("elevate")
 }

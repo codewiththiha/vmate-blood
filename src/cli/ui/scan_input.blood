@@ -67,8 +67,8 @@ pub fn open_poller() -> (terminal.Host, terminal.Screen) needs { std.os.ExitClea
         .None => false
     }
     let caps = terminal.caps_for_env(
-        std.sys.Env.var_non_empty("TERM") ?? "xterm".clone(),
-        std.sys.Env.var_non_empty("COLORTERM") ?? "".clone(),
+        std.sys.Env.var_non_empty("TERM") ?? "xterm",
+        std.sys.Env.var_non_empty("COLORTERM") ?? "",
         .None,
         std.sys.Env.var_non_empty("TERM_PROGRAM"),
         no_color,

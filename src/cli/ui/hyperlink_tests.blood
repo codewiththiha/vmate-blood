@@ -8,12 +8,12 @@ namespace vmate_blood.cli.ui.hyperlink
 fn text_of(link: Option<str>) -> str {
     match link {
         .Some(s) => s.clone()
-        .None => "".clone()
+        .None => ""
     }
 }
 
 test "hyperlink: plain absolute path wraps verbatim" {
-    let link = text_of(osc8_file_hyperlink("/tmp/a.ovpn".clone()))
+    let link = text_of(osc8_file_hyperlink("/tmp/a.ovpn"))
     assert link.byte(0u64) == 27u8
     assert link.byte(1u64) == 93u8
     assert link.contains("file:///tmp/a.ovpn")
@@ -23,14 +23,14 @@ test "hyperlink: plain absolute path wraps verbatim" {
 }
 
 test "hyperlink: spaces and unicode are percent-encoded" {
-    let spaced = text_of(osc8_file_hyperlink("/tmp/my config.ovpn".clone()))
+    let spaced = text_of(osc8_file_hyperlink("/tmp/my config.ovpn"))
     assert spaced.contains("file:///tmp/my%20config.ovpn")
-    let unicode = text_of(osc8_file_hyperlink("/tmp/café.ovpn".clone()))
+    let unicode = text_of(osc8_file_hyperlink("/tmp/café.ovpn"))
     assert unicode.contains("file:///tmp/caf%C3%A9.ovpn")
 }
 
 test "hyperlink: relative path returns nothing" {
-    let link = osc8_file_hyperlink("configs/a.ovpn".clone())
+    let link = osc8_file_hyperlink("configs/a.ovpn")
     let missing = match link {
         .Some(_) => false
         .None => true

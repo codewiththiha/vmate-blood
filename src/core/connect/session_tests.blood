@@ -7,11 +7,11 @@
 namespace vmate_blood.core.connect.session
 
 test "session: ordinary output keeps the session running" {
-    assert phase2_action("note".clone()) == .Continue
+    assert phase2_action("note") == .Continue
 }
 
 test "session: an error keyword crashes the session" {
-    let action = phase2_action("AUTH_FAILED".clone())
+    let action = phase2_action("AUTH_FAILED")
     let matched = match action {
         .Crashed { reason } => reason == "connection error: AUTH_FAILED"
         _ => false
@@ -20,7 +20,7 @@ test "session: an error keyword crashes the session" {
 }
 
 test "session: a restart pause crashes the session" {
-    let action = phase2_action("Restart pause, 5 second(s)".clone())
+    let action = phase2_action("Restart pause, 5 second(s)")
     let matched = match action {
         .Crashed { reason } => reason == "restart pause"
         _ => false
@@ -29,7 +29,7 @@ test "session: a restart pause crashes the session" {
 }
 
 test "session: a local failure stops the session" {
-    let action = phase2_action("Options error: bad".clone())
+    let action = phase2_action("Options error: bad")
     let matched = match action {
         .LocalFailure { reason } => reason.contains("Options error")
         _ => false

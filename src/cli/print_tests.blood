@@ -6,11 +6,11 @@ namespace vmate_blood.cli.print
 
 test "print: table pads every column to its widest cell" {
     let headers = Vec.new<str>()
-    headers.push("Check".clone())
-    headers.push("Status".clone())
+    headers.push("Check")
+    headers.push("Status")
     let row = Vec.new<str>()
-    row.push("WAL mode".clone())
-    row.push("ok".clone())
+    row.push("WAL mode")
+    row.push("ok")
     let rows = Vec.new<Vec<str>>()
     rows.push(row)
     let text = table(headers, rows)
@@ -26,45 +26,45 @@ test "print: decimal text" {
 
 test "print: copy writes the OSC 52 payload to /dev/tty" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
-        std.sys.Fs.make_dir_all("/dev".clone()) ?? std.test.fail_msg("mkdir")
-        let outcome = copy_text("hello".clone())
+        std.sys.Fs.make_dir_all("/dev") ?? std.test.fail_msg("mkdir")
+        let outcome = copy_text("hello")
         match outcome {
             .Ok(method) => { assert method == "OSC 52" }
             .Err(message) => { std.test.fail_msg("copy failed: $message") }
         }
         let written = std.sys.Fs.read_text("/dev/tty") catch { _ => { std.test.fail_msg("read tty")
-            "".clone() } }
+            "" } }
         assert written.contains("]52;c;aGVsbG8=")
     }
 }
 
 test "print: visible len ignores escape sequences" {
     assert visible_len("plain") == 5u64
-    let link = vmate_blood.cli.ui.hyperlink.osc8_file_hyperlink("/tmp/a b.ovpn".clone()) ?? "".clone()
+    let link = vmate_blood.cli.ui.hyperlink.osc8_file_hyperlink("/tmp/a b.ovpn") ?? ""
     assert visible_len(link) == 13u64
 }
 
 test "print: table pads hyperlinks by visible width" {
-    let link = vmate_blood.cli.ui.hyperlink.osc8_file_hyperlink("/tmp/a b.ovpn".clone()) ?? "".clone()
+    let link = vmate_blood.cli.ui.hyperlink.osc8_file_hyperlink("/tmp/a b.ovpn") ?? ""
     let headers = Vec.new<str>()
-    headers.push("Path".clone())
+    headers.push("Path")
     let plain_row = Vec.new<str>()
-    plain_row.push("/tmp/plain-long.ovpn".clone())
+    plain_row.push("/tmp/plain-long.ovpn")
     let link_row = Vec.new<str>()
     link_row.push(link.clone())
     let rows = Vec.new<Vec<str>>()
     rows.push(plain_row)
     rows.push(link_row)
     let text = table(headers, rows)
-    let border = "+----------------------+\n".clone()
-    let expected = "".clone()
+    let border = "+----------------------+\n"
+    let expected = ""
     expected.push(border.clone())
-    expected.push("| Path                 |\n".clone())
+    expected.push("| Path                 |\n")
     expected.push(border.clone())
-    expected.push("| /tmp/plain-long.ovpn |\n".clone())
-    expected.push("| ".clone())
+    expected.push("| /tmp/plain-long.ovpn |\n")
+    expected.push("| ")
     expected.push(link)
-    expected.push("        |\n".clone())
+    expected.push("        |\n")
     expected.push(border)
     assert text == expected
 }

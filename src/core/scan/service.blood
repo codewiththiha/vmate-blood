@@ -93,7 +93,7 @@ pub fn scan(
         filter: vmate_blood.core.filter.copy(options.filter)
         counts: Counts { tested: 0u64, ok: 0u64, matched: 0u64 }
         matches: Vec.new<vmate_blood.core.scan.report.ScanMatch>()
-        fatal: "".clone()
+        fatal: ""
         stopped: false
     }
     let cell = std.sync.Shared.new_mutex<ScanState>(state)
@@ -193,7 +193,7 @@ fn run_config(
 fn prepare_paths(options: vmate_blood.core.scan.report.ScanOptions) -> Result<Vec<str>, str>
     needs { std.sys.Env, std.sys.Fs } {
     let dir = vmate_blood.core.paths.canonicalize_dir(options.dir) catch { e => {
-        return .Err(std.text.join(["scan ".clone(), vmate_blood.core.paths.error_text(e)], ""))
+        return .Err(std.text.join(["scan ", vmate_blood.core.paths.error_text(e)], ""))
     } }
     let paths = vmate_blood.core.ovpn.process.discover_configs(dir)
     for path in paths.view_of() {
@@ -226,7 +226,7 @@ fn backup_path(path: str) -> str {
 /// The dir is resolved once, on the thread that may read the environment, and
 /// handed to the workers: the environment is not shareable.
 fn builtin_dir_or_empty() -> str needs { std.sys.Env } {
-    vmate_blood.core.paths.builtin_dir() catch { _ => { return "".clone() } }
+    vmate_blood.core.paths.builtin_dir() catch { _ => { return "" } }
 }
 
 /// Whether the scan stopped: the limit was reached, or a probe failed.
@@ -293,7 +293,7 @@ fn lookup_country(
 fn record_failure(repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>, path: str)
     needs { std.sys.Fs } {
     std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, ()>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
-        vmate_blood.core.db.repo.record_failure(mut handle, path.clone(), "connection test failed".clone()) catch { _ => {
+        vmate_blood.core.db.repo.record_failure(mut handle, path.clone(), "connection test failed") catch { _ => {
             return
         } }
     })

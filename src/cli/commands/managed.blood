@@ -48,23 +48,23 @@ pub fn lists_profile(output: str, uuid: str) -> bool {
 /// twenty-second deadline; failures keep the original's exact texts.
 pub fn run_nm(args: Vec<str>) -> Result<str, str> needs { std.sys.Process } {
     let cmd = std.sys.command("nmcli")
-    cmd.args.push("--wait".clone())
-    cmd.args.push("15".clone())
+    cmd.args.push("--wait")
+    cmd.args.push("15")
     for arg in args {
         cmd.args.push(arg.clone())
     }
     let env = Vec.new<str>()
-    env.push("LC_ALL=C".clone())
+    env.push("LC_ALL=C")
     cmd.env = .Some(env)
     cmd.stdout = std.sys.Stream.Capture
     cmd.stderr = std.sys.Stream.Capture
     cmd.timeout_ns = 20000000000u64
     let done = std.sys.Process.run(cmd) catch {
         std.sys.Nonzero { output } => { return .Err(nonzero_text(output)) }
-        _ => { return .Err("install NetworkManager and its OpenVPN plugin to use managed".clone()) }
+        _ => { return .Err("install NetworkManager and its OpenVPN plugin to use managed") }
     }
     if done.timed_out {
-        return .Err("nmcli exceeded its deadline".clone())
+        return .Err("nmcli exceeded its deadline")
     }
     .Ok(done.stdout.clone())
 }
@@ -72,7 +72,7 @@ pub fn run_nm(args: Vec<str>) -> Result<str, str> needs { std.sys.Process } {
 /// The failure text for an `nmcli` invocation that ran and failed.
 fn nonzero_text(output: std.sys.Output) -> str {
     if output.timed_out {
-        "nmcli exceeded its deadline".clone()
+        "nmcli exceeded its deadline"
     } else {
         "NetworkManager: ${std.text.trim(output.stderr.clone())}".clone()
     }
@@ -81,11 +81,11 @@ fn nonzero_text(output: std.sys.Output) -> str {
 /// Whether the profile `uuid` is currently active in NetworkManager.
 pub fn is_active(uuid: str) -> Result<bool, str> needs { std.sys.Process } {
     let args = Vec.new<str>()
-    args.push("-g".clone())
-    args.push("UUID".clone())
-    args.push("connection".clone())
-    args.push("show".clone())
-    args.push("--active".clone())
+    args.push("-g")
+    args.push("UUID")
+    args.push("connection")
+    args.push("show")
+    args.push("--active")
     let listed = run_nm(args)
     match listed {
         .Ok(output) => .Ok(lists_profile(output, uuid))
@@ -96,9 +96,9 @@ pub fn is_active(uuid: str) -> Result<bool, str> needs { std.sys.Process } {
 /// The `connection down` arguments for `uuid`.
 fn down_args(uuid: str) -> Vec<str> {
     let args = Vec.new<str>()
-    args.push("connection".clone())
-    args.push("down".clone())
-    args.push("uuid".clone())
+    args.push("connection")
+    args.push("down")
+    args.push("uuid")
     args.push(uuid.clone())
     args
 }
@@ -106,9 +106,9 @@ fn down_args(uuid: str) -> Vec<str> {
 /// The `connection up` arguments for `uuid`.
 fn up_args(uuid: str) -> Vec<str> {
     let args = Vec.new<str>()
-    args.push("connection".clone())
-    args.push("up".clone())
-    args.push("uuid".clone())
+    args.push("connection")
+    args.push("up")
+    args.push("uuid")
     args.push(uuid.clone())
     args
 }
@@ -117,8 +117,8 @@ fn up_args(uuid: str) -> Vec<str> {
 /// `nmcli --wait 3 connection down` that nobody waits on.
 fn lease_down(uuid: str) needs { std.sys.Process } {
     let cmd = std.sys.command("nmcli")
-    cmd.args.push("--wait".clone())
-    cmd.args.push("3".clone())
+    cmd.args.push("--wait")
+    cmd.args.push("3")
     for arg in down_args(uuid) {
         cmd.args.push(arg.clone())
     }
@@ -149,9 +149,9 @@ fn shutdown_seen(watcher: Option<std.sys.SignalWatcher>) -> bool needs { std.sys
 fn session_status(uuid: str, connected: bool) -> vmate_blood.core.connect.state.ConnectionStatus {
     vmate_blood.core.connect.state.ConnectionStatus {
         connected: connected
-        candidate: .Some(vmate_blood.core.connect.queue.Candidate { id: 0i64, path: uuid.clone(), country: "VPN".clone() })
-        message: if connected { "Connected through NetworkManager".clone() } else { "Activating NetworkManager VPN".clone() }
-        filter: "".clone()
+        candidate: .Some(vmate_blood.core.connect.queue.Candidate { id: 0i64, path: uuid.clone(), country: "VPN" })
+        message: if connected { "Connected through NetworkManager" } else { "Activating NetworkManager VPN" }
+        filter: ""
     }
 }
 
@@ -177,7 +177,7 @@ fn connected_session(uuid: str, watcher: Option<std.sys.SignalWatcher>) -> Resul
             match listed {
                 .Err(message) => { return .Err(message.clone()) }
                 .Ok(false) => {
-                    let text = "NetworkManager VPN disconnected".clone()
+                    let text = "NetworkManager VPN disconnected"
                     return .Err(text)
                 }
                 .Ok(true) => {}
@@ -204,7 +204,7 @@ fn session(uuid: str, watcher: Option<std.sys.SignalWatcher>) -> Result<(), str>
             .Ok(false) => { return .Ok(()) }
             .Ok(true) => {}
         }
-        vmate_blood.core.connect.host.ConnectHost.notify("Disconnecting managed VPN...".clone())
+        vmate_blood.core.connect.host.ConnectHost.notify("Disconnecting managed VPN...")
         let downed = run_nm(down_args(uuid))
         match downed {
             .Err(message) => { return .Err(message.clone()) }
@@ -224,11 +224,11 @@ pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { st
         return .Err("provide a VPN UUID from `nmcli -f NAME,UUID,TYPE connection show`")
     }
     let kind_args = Vec.new<str>()
-    kind_args.push("-g".clone())
-    kind_args.push("connection.type".clone())
-    kind_args.push("connection".clone())
-    kind_args.push("show".clone())
-    kind_args.push("uuid".clone())
+    kind_args.push("-g")
+    kind_args.push("connection.type")
+    kind_args.push("connection")
+    kind_args.push("show")
+    kind_args.push("uuid")
     kind_args.push(args.uuid.clone())
     let kind = run_nm(kind_args)
     let kind_text = match kind {
@@ -245,7 +245,7 @@ pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { st
         .Ok(false) => {}
     }
     if vmate_blood.cli.ui.term.interactive() {
-        let (state, host, scr, rt) = vmate_blood.cli.ui.connect.open_state("".clone(), false)
+        let (state, host, scr, rt) = vmate_blood.cli.ui.connect.open_state("", false)
         let branch_outcome = provide { vmate_blood.cli.ui.connect.ConnectTui(state, host, scr, rt) } {
             let watcher: Option<std.sys.SignalWatcher> = match vmate_blood.core.system.signal.open_shutdown_watcher() {
                 .Ok(opened) => .Some(opened)
@@ -274,7 +274,7 @@ pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { st
                 .Err(message) => .Err(message.clone())
                 .Ok(()) => {
                     if !closed {
-                        .Err("NetworkManager did not confirm VPN teardown".clone())
+                        .Err("NetworkManager did not confirm VPN teardown")
                     } else {
                         .Ok(())
                     }

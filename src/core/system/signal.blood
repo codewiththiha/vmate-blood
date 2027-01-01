@@ -22,9 +22,9 @@ pub enum ShutdownReason {
 /// A one-line description of a shutdown reason, for the CLI.
 pub fn reason_text(reason: ShutdownReason) -> str {
     match reason {
-        .CtrlC => "interrupted".clone()
-        .Term => "terminated".clone()
-        .Hangup => "terminal closed".clone()
+        .CtrlC => "interrupted"
+        .Term => "terminated"
+        .Hangup => "terminal closed"
     }
 }
 

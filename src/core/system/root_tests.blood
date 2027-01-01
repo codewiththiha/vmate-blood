@@ -8,14 +8,14 @@ namespace vmate_blood.core.system.root
 
 /// A fixed environment with HOME set, for carried-environment assertions.
 fn test_env() -> std.sys.EnvMap {
-    std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
+    std.sys.EnvMap.from([("HOME", "/home/tester")]) ?? std.sys.EnvMap.empty()
 }
 
 test "carried environment restores home and marks elevation" {
     provide { std.sys.Env.Fixed(test_env()), std.sys.Stdio.Capture } {
         let assignments = carried_environment()
-        assert assignments.contains("HOME=/home/tester".clone())
-        assert assignments.contains("VMATE_ELEVATED=1".clone())
+        assert assignments.contains("HOME=/home/tester")
+        assert assignments.contains("VMATE_ELEVATED=1")
     }
 }
 
@@ -58,7 +58,7 @@ test "elevation can be disabled by flag" {
 
 test "elevation can be disabled by environment" {
     let env = std.sys.EnvMap.from([
-        ("VMATE_NO_ELEVATE".clone(), "1".clone()),
+        ("VMATE_NO_ELEVATE", "1"),
     ]) ?? std.sys.EnvMap.empty()
     provide { std.sys.Env.Fixed(env), std.sys.Stdio.Capture } {
         assert elevation_disabled(false)
@@ -69,7 +69,7 @@ test "require root warns when elevation is disabled" {
     provide { std.sys.Env.Fixed(test_env()), std.sys.Stdio.Capture } {
         match require_root_for("connect", true) {
             .Ok(note) => {
-                assert note.starts_with("warn:".clone())
+                assert note.starts_with("warn:")
             }
             .Err(_) => {}
         }
@@ -80,10 +80,10 @@ test "require root reports a usable outcome" {
     provide { std.sys.Env.Fixed(test_env()), std.sys.Stdio.Capture } {
         match require_root_for("connect", false) {
             .Ok(note) => {
-                assert note == "ok".clone() || note.starts_with("warn:".clone()) || note == "elevate".clone()
+                assert note == "ok" || note.starts_with("warn:") || note == "elevate"
             }
             .Err(error) => {
-                assert error_text(error).contains("root".clone())
+                assert error_text(error).contains("root")
             }
         }
     }
@@ -92,7 +92,7 @@ test "require root reports a usable outcome" {
 test "root summary is a single line" {
     provide { std.sys.Env.Fixed(test_env()), std.sys.Stdio.Capture } {
         let summary = root_summary()
-        assert summary == "no".clone() || summary == "yes".clone() || summary.starts_with("yes (".clone())
+        assert summary == "no" || summary == "yes" || summary.starts_with("yes (")
     }
 }
 
@@ -102,8 +102,8 @@ test "elevate args re-apply the carried environment" {
         assert args.len() >= 4u64
         assert args[0] == "sudo"
         assert args[1] == "env"
-        assert args.contains("HOME=/home/tester".clone())
-        assert args.contains("VMATE_ELEVATED=1".clone())
+        assert args.contains("HOME=/home/tester")
+        assert args.contains("VMATE_ELEVATED=1")
         assert args[args.len() - 1u64] == "/usr/local/bin/vmate-blood"
     }
 }

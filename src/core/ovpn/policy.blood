@@ -89,7 +89,7 @@ fn first_word(line: str) -> str {
     if parts.len() > 0 {
         return parts[0].clone()
     }
-    "".clone()
+    ""
 }
 
 /// The directive name as compared: leading `--` dropped, outer quotes cut.

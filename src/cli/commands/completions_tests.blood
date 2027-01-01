@@ -6,7 +6,7 @@ namespace vmate_blood.cli.commands.completions
 
 /// A fixed environment with a test home directory.
 fn test_env() -> std.sys.EnvMap {
-    std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
+    std.sys.EnvMap.from([("HOME", "/home/tester")]) ?? std.sys.EnvMap.empty()
 }
 
 /// Everything the capture layer recorded on stdout.
@@ -15,7 +15,7 @@ fn captured() -> str needs { std.sys.Stdio.CaptureControl, std.test.Asserts } {
     match got {
         .Ok(text) => text
         .Err(_) => { std.test.fail_msg("capture")
-            "".clone() }
+            "" }
     }
 }
 
@@ -30,19 +30,19 @@ fn exists_or_fail(path: str) -> bool needs { std.sys.Fs, std.test.Asserts } {
 }
 
 test "completions: shell names" {
-    match shell_from_name("bash".clone()) {
+    match shell_from_name("bash") {
         .Ok(.Bash) => {}
         _ => { std.test.fail_msg("bash should parse") }
     }
-    match shell_from_name("zsh".clone()) {
+    match shell_from_name("zsh") {
         .Ok(.Zsh) => {}
         _ => { std.test.fail_msg("zsh should parse") }
     }
-    match shell_from_name("fish".clone()) {
+    match shell_from_name("fish") {
         .Ok(.Fish) => {}
         _ => { std.test.fail_msg("fish should parse") }
     }
-    match shell_from_name("powershell".clone()) {
+    match shell_from_name("powershell") {
         .Ok(_) => { std.test.fail_msg("powershell should be refused") }
         .Err(message) => { assert message.contains("invalid shell") }
     }
@@ -57,8 +57,8 @@ test "completions: scripts name the binary" {
 test "completions: zsh falls back to ~/.zfunc without a brew dir" {
     provide { std.sys.MemFs } {
         let candidates = Vec.new<str>()
-        candidates.push("/opt/homebrew/share/zsh-completions".clone())
-        let target = zsh_target("/home/tester".clone(), candidates)
+        candidates.push("/opt/homebrew/share/zsh-completions")
+        let target = zsh_target("/home/tester", candidates)
         assert target.fallback
         assert target.dest == "/home/tester/.zfunc/_vmate-cli"
     }
@@ -66,7 +66,7 @@ test "completions: zsh falls back to ~/.zfunc without a brew dir" {
 
 test "completions: install writes the bash script and announces it" {
     provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.Stdio.Capture } {
-        let outcome = run("bash".clone(), false)
+        let outcome = run("bash", false)
         match outcome {
             .Ok(()) => {}
             .Err(message) => { std.test.fail_msg("install failed: $message") }
@@ -81,7 +81,7 @@ test "completions: install writes the bash script and announces it" {
 
 test "completions: print sends the fish script to stdout" {
     provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.Stdio.Capture } {
-        let outcome = run("fish".clone(), true)
+        let outcome = run("fish", true)
         match outcome {
             .Ok(()) => {}
             .Err(message) => { std.test.fail_msg("print failed: $message") }

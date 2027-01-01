@@ -5,22 +5,22 @@
 namespace vmate_blood.core.ovpn.parser
 
 test "parser: extracts remote host" {
-    let host = parse_remote_host_content("client\nremote some.host.com 1194 udp\ndev tun\n") ?? "none".clone()
+    let host = parse_remote_host_content("client\nremote some.host.com 1194 udp\ndev tun\n") ?? "none"
     assert host == "some.host.com"
 }
 
 test "parser: ignores comments and empty lines" {
-    let host = parse_remote_host_content("# comment\n\n; another\nclient\nremote vpn.example.net 443 tcp\n") ?? "none".clone()
+    let host = parse_remote_host_content("# comment\n\n; another\nclient\nremote vpn.example.net 443 tcp\n") ?? "none"
     assert host == "vpn.example.net"
 }
 
 test "parser: supports crlf" {
-    let host = parse_remote_host_content("client\r\nremote crlf.example.com 1194 udp\r\n") ?? "none".clone()
+    let host = parse_remote_host_content("client\r\nremote crlf.example.com 1194 udp\r\n") ?? "none"
     assert host == "crlf.example.com"
 }
 
 test "parser: picks first remote" {
-    let host = parse_remote_host_content("remote first.example.com 1194 udp\nremote second.example.com 1194 udp\n") ?? "none".clone()
+    let host = parse_remote_host_content("remote first.example.com 1194 udp\nremote second.example.com 1194 udp\n") ?? "none"
     assert host == "first.example.com"
 }
 
@@ -38,7 +38,7 @@ test "parser: empty content is Empty error" {
     let r = try parse_remote_host_content("   \n\n")
     let msg = match r.err() {
         .Some(e) => error_text(e)
-        .None => "unexpected ok".clone()
+        .None => "unexpected ok"
     }
     assert msg == "config file is empty"
 }

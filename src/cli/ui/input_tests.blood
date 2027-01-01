@@ -13,14 +13,14 @@ fn key(code: u32, mods: u8, kind: u8) -> terminal.Event {
 fn cmd_text(cmd: Option<vmate_blood.core.connect.host.UserCommand>) -> str {
     match cmd {
         .Some(c) => match c {
-            .Quit => "quit".clone()
-            .Next => "next".clone()
-            .Reconnect => "reconnect".clone()
-            .CopyPath => "copy".clone()
-            .ToggleVerbose => "verbose".clone()
-            .Help => "help".clone()
+            .Quit => "quit"
+            .Next => "next"
+            .Reconnect => "reconnect"
+            .CopyPath => "copy"
+            .ToggleVerbose => "verbose"
+            .Help => "help"
         }
-        .None => "none".clone()
+        .None => "none"
     }
 }
 

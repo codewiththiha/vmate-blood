@@ -111,7 +111,7 @@ pub fn country_for_config(
 
 /// The builtin config dir, or an empty string when it cannot be resolved.
 fn builtin_dir_or_empty() -> str needs { std.sys.Env } {
-    vmate_blood.core.paths.builtin_dir() catch { _ => { return "".clone() } }
+    vmate_blood.core.paths.builtin_dir() catch { _ => { return "" } }
 }
 
 /// Resolve `config_path` to a country and its provenance, with the builtin

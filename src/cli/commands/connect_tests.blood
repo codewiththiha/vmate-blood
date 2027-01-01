@@ -10,7 +10,7 @@ fn captured() -> str needs { std.sys.Stdio.CaptureControl, std.test.Asserts } {
     match got {
         .Ok(text) => text
         .Err(_) => { std.test.fail_msg("capture stdout")
-            "".clone() }
+            "" }
     }
 }
 
@@ -20,19 +20,19 @@ fn captured_err() -> str needs { std.sys.Stdio.CaptureControl, std.test.Asserts 
     match got {
         .Ok(text) => text
         .Err(_) => { std.test.fail_msg("capture stderr")
-            "".clone() }
+            "" }
     }
 }
 
 /// A fixed environment with a tester HOME.
 fn test_env() -> std.sys.EnvMap {
-    std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
+    std.sys.EnvMap.from([("HOME", "/home/tester")]) ?? std.sys.EnvMap.empty()
 }
 
 /// A filter holding just JP.
 fn jp_filter() -> vmate_blood.core.filter.CountryFilter {
     let values = Vec.new<str>()
-    values.push("JP".clone())
+    values.push("JP")
     vmate_blood.core.filter.from_args(values) catch { _ => { return vmate_blood.core.filter.new() } }
 }
 
@@ -54,7 +54,7 @@ fn connect_args() -> vmate_blood.cli.args.ConnectArgs {
 fn test_settings(db_path: str, filter: vmate_blood.core.filter.CountryFilter) -> vmate_blood.cli.settings.Settings {
     vmate_blood.cli.settings.Settings {
         db_path: db_path.clone()
-        openvpn_bin: "openvpn".clone()
+        openvpn_bin: "openvpn"
         killall_enabled: false
         no_elevate: true
         ipinfo_token: .None
@@ -109,7 +109,7 @@ test "resolve: persisted values, explicit flags win" {
 
 test "persist: writes explicit connect flags" {
     provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Stdio.Capture } {
-        let path = "/home/tester/.config/vmate/settings.json".clone()
+        let path = "/home/tester/.config/vmate/settings.json"
         let args = vmate_blood.cli.args.ConnectArgs {
             config: .None
             connect_timeout_secs: .Some(40u64)
@@ -134,18 +134,18 @@ test "persist: writes explicit connect flags" {
 
 /// Seed a memory repo holding one successful JP config.
 fn seeded_repo() -> vmate_blood.core.db.repo.Repo needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.test.Asserts } fails { bsqlite.Error } {
-    let repo = vmate_blood.core.db.repo.open("/tmp/vmateb-conn-queue.db".clone())?
+    let repo = vmate_blood.core.db.repo.open("/tmp/vmateb-conn-queue.db")?
     errdefer vmate_blood.core.db.repo.close(move repo)
-    let _ = vmate_blood.core.db.repo.record_success(mut repo, "/tmp/vmateb-conn/jp_one.ovpn".clone(), "h1".clone(), .None, "JP".clone(), "filename".clone())?
+    let _ = vmate_blood.core.db.repo.record_success(mut repo, "/tmp/vmateb-conn/jp_one.ovpn", "h1", .None, "JP", "filename")?
     repo
 }
 
 test "queue: strict filter rejects a mismatched explicit config" {
     provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Dns.Memory, std.sys.Clock.Fixed, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
         let repo = seeded_repo()?
-        let settings = test_settings("/tmp/vmateb-conn-queue.db".clone(), jp_filter())
+        let settings = test_settings("/tmp/vmateb-conn-queue.db", jp_filter())
         let args = vmate_blood.cli.args.ConnectArgs {
-            config: .Some("/tmp/vmateb-conn/us_one.ovpn".clone())
+            config: .Some("/tmp/vmateb-conn/us_one.ovpn")
             connect_timeout_secs: .None
             strict_filter: true
             cooldown_secs: .None
@@ -168,9 +168,9 @@ test "queue: strict filter rejects a mismatched explicit config" {
 test "queue: explicit config first, stored successes as fallbacks" {
     provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Dns.Memory, std.sys.Clock.Fixed, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
         let repo = seeded_repo()?
-        let settings = test_settings("/tmp/vmateb-conn-queue.db".clone(), jp_filter())
+        let settings = test_settings("/tmp/vmateb-conn-queue.db", jp_filter())
         let args = vmate_blood.cli.args.ConnectArgs {
-            config: .Some("/tmp/vmateb-conn/us_one.ovpn".clone())
+            config: .Some("/tmp/vmateb-conn/us_one.ovpn")
             connect_timeout_secs: .None
             strict_filter: false
             cooldown_secs: .None
@@ -197,15 +197,15 @@ test "queue: explicit config first, stored successes as fallbacks" {
             .Some(candidate) => { paths.push(candidate.path.clone()) }
             .None => { std.test.fail_msg("queue short") }
         }
-        assert paths.contains("/tmp/vmateb-conn/us_one.ovpn".clone())
-        assert paths.contains("/tmp/vmateb-conn/jp_one.ovpn".clone())
+        assert paths.contains("/tmp/vmateb-conn/us_one.ovpn")
+        assert paths.contains("/tmp/vmateb-conn/jp_one.ovpn")
         vmate_blood.core.db.repo.close(move repo)
     }
 }
 
 test "run: empty history message without filter" {
     provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, vmate_blood.core.connect.host.ConnectHost.Quiet, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
-        let settings = test_settings("/tmp/vmateb-conn-empty.db".clone(), vmate_blood.core.filter.new())
+        let settings = test_settings("/tmp/vmateb-conn-empty.db", vmate_blood.core.filter.new())
         let outcome = run(settings, connect_args(), 0u64)
         match outcome {
             .Ok(()) => {}
@@ -218,7 +218,7 @@ test "run: empty history message without filter" {
 
 test "run: empty history message with filter suggests the flag" {
     provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, vmate_blood.core.connect.host.ConnectHost.Quiet, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
-        let settings = test_settings("/tmp/vmateb-conn-empty.db".clone(), jp_filter())
+        let settings = test_settings("/tmp/vmateb-conn-empty.db", jp_filter())
         let outcome = run(settings, connect_args(), 0u64)
         match outcome {
             .Ok(()) => {}

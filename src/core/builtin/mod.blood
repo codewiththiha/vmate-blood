@@ -17,8 +17,8 @@ pub enum Proto {
 /// The wire name used in the config's `proto` line.
 pub fn proto_as_str(p: Proto) -> str {
     match p {
-        .Udp => "udp".clone()
-        .Tcp => "tcp".clone()
+        .Udp => "udp"
+        .Tcp => "tcp"
     }
 }
 
@@ -42,7 +42,7 @@ pub enum Provider {
 /// Provider identifier used in directory names and export names.
 pub fn provider_name(p: Provider) -> str {
     match p {
-        .VpnGate => "vpn-gate".clone()
+        .VpnGate => "vpn-gate"
     }
 }
 

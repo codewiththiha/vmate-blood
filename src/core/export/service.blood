@@ -45,7 +45,7 @@ pub fn desired_name(src: str, country: str) -> str needs { std.sys.Env } {
     match vmate_blood.core.builtin.export_name(src, country) {
         .Some(name) => name
         .None => {
-            let base = std.path.file_name(src) catch { _ => "config.ovpn".clone() }
+            let base = std.path.file_name(src) catch { _ => "config.ovpn" }
             sanitize_filename(base, country)
         }
     }

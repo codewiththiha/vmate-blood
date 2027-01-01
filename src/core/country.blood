@@ -51,7 +51,7 @@ pub fn parse_or_unknown(raw: str) -> CountryCode {
 /// Human-readable error text, matching the original `thiserror` messages.
 pub fn error_text(e: CountryError) -> str {
     match e {
-        .Empty => "country code cannot be empty".clone()
+        .Empty => "country code cannot be empty"
         .Invalid { value } => "invalid country code: \"$value\""
     }
 }

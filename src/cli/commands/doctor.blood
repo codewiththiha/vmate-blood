@@ -14,34 +14,34 @@ pub fn checks(settings: vmate_blood.cli.settings.Settings) -> Vec<Vec<str>> need
     let bin_name = settings.openvpn_bin.clone()
     let bin_label = "OpenVPN binary ($bin_name)"
     rows.push([bin_label, status_text(binary_exists(settings.openvpn_bin.clone()))])
-    rows.push(["killall".clone(), status_text(binary_exists("killall".clone()))])
+    rows.push(["killall", status_text(binary_exists("killall"))])
 
     let db_path = settings.db_path.clone()
     let db_label = "SQLite DB ($db_path)"
     let opened = try vmate_blood.core.db.repo.open(db_path.clone())
     match opened {
         .Ok(repo) => {
-            rows.push([db_label.clone(), "ok".clone()])
+            rows.push([db_label.clone(), "ok"])
             let mode_out = try vmate_blood.core.db.repo.journal_mode(mut repo)
             match mode_out {
                 .Ok(mode) => {
                     let lowered = std.text.ascii_lower_str(mode.clone())
                     if lowered == "wal" {
-                        rows.push(["WAL mode".clone(), "ok".clone()])
+                        rows.push(["WAL mode", "ok"])
                     } else {
                         let unexpected = "unexpected ($mode)"
-                        rows.push(["WAL mode".clone(), unexpected])
+                        rows.push(["WAL mode", unexpected])
                     }
                 }
                 .Err(e) => {
                     let failure = "error: $e"
-                    rows.push(["WAL mode".clone(), failure])
+                    rows.push(["WAL mode", failure])
                 }
             }
             let success = count_or_minus_one(mut repo, vmate_blood.core.db.models.ConfigStatus.Success)
             let failed = count_or_minus_one(mut repo, vmate_blood.core.db.models.ConfigStatus.Failed)
-            rows.push(["DB success count".clone(), vmate_blood.cli.print.i64_text(success)])
-            rows.push(["DB failed count".clone(), vmate_blood.cli.print.i64_text(failed)])
+            rows.push(["DB success count", vmate_blood.cli.print.i64_text(success)])
+            rows.push(["DB failed count", vmate_blood.cli.print.i64_text(failed)])
             vmate_blood.core.db.repo.close(move repo)
         }
         .Err(e) => {
@@ -50,13 +50,13 @@ pub fn checks(settings: vmate_blood.cli.settings.Settings) -> Vec<Vec<str>> need
         }
     }
 
-    rows.push(["Root".clone(), vmate_blood.core.system.root.root_summary()])
-    rows.push(["Platform".clone(), platform_text()])
+    rows.push(["Root", vmate_blood.core.system.root.root_summary()])
+    rows.push(["Platform", platform_text()])
     let home = match std.sys.Env.var_non_empty("HOME") {
         .Some(value) => value
-        .None => "-".clone()
+        .None => "-"
     }
-    rows.push(["Home".clone(), home])
+    rows.push(["Home", home])
     let config_dir = match try vmate_blood.core.paths.config_dir() {
         .Ok(dir) => dir
         .Err(e) => {
@@ -64,39 +64,39 @@ pub fn checks(settings: vmate_blood.cli.settings.Settings) -> Vec<Vec<str>> need
             "error: $detail"
         }
     }
-    rows.push(["Config dir".clone(), config_dir])
-    rows.push(["DB access".clone(), storage_status(db_path)])
-    let terminal = if std.sys.Stdio.is_tty(1) { "interactive".clone() } else { "piped".clone() }
-    rows.push(["Terminal".clone(), terminal])
-    rows.push(["Clipboard".clone(), "OSC 52 fallback".clone()])
+    rows.push(["Config dir", config_dir])
+    rows.push(["DB access", storage_status(db_path)])
+    let terminal = if std.sys.Stdio.is_tty(1) { "interactive" } else { "piped" }
+    rows.push(["Terminal", terminal])
+    rows.push(["Clipboard", "OSC 52 fallback"])
     let token = match settings.ipinfo_token {
-        .Some(_) => "present".clone()
-        .None => "default (free key)".clone()
+        .Some(_) => "present"
+        .None => "default (free key)"
     }
-    rows.push(["ipinfo token".clone(), token])
+    rows.push(["ipinfo token", token])
     let killall = if settings.killall_enabled {
-        "enabled (--killall)".clone()
+        "enabled (--killall)"
     } else {
-        "disabled (per-process cleanup)".clone()
+        "disabled (per-process cleanup)"
     }
-    rows.push(["killall -9 openvpn".clone(), killall])
+    rows.push(["killall -9 openvpn", killall])
     rows
 }
 
 /// Run the doctor command: print the checks as a table.
 pub fn run(settings: vmate_blood.cli.settings.Settings) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } {
     let headers = Vec.new<str>()
-    headers.push("Check".clone())
-    headers.push("Status".clone())
+    headers.push("Check")
+    headers.push("Status")
     vmate_blood.cli.print.out(vmate_blood.cli.print.table(headers, checks(settings)))
 }
 
 /// `ok` when `found`, else `missing`.
 fn status_text(found: bool) -> str {
     if found {
-        "ok".clone()
+        "ok"
     } else {
-        "missing".clone()
+        "missing"
     }
 }
 
@@ -153,12 +153,12 @@ fn storage_status(db_path: str) -> str needs { std.sys.Fs } {
     }
     let stat = try std.sys.Fs.lstat(db_path)
     match stat {
-        .Err(_) => "ok (not created yet)".clone()
+        .Err(_) => "ok (not created yet)"
         .Ok(st) => {
             if st.mode != 0u16 && (st.mode & 438u16) == 0u16 {
                 "read-only (owned by uid unknown) — fix with: sudo chown -R \"$(id -u):$(id -g)\" $dir"
             } else {
-                "ok".clone()
+                "ok"
             }
         }
     }
@@ -166,9 +166,9 @@ fn storage_status(db_path: str) -> str needs { std.sys.Fs } {
 
 /// The parent directory of `path`, or `.` when it has none.
 fn parent_of(path: str) -> str {
-    let parent = std.path.parent(path) catch { _ => { return ".".clone() } }
+    let parent = std.path.parent(path) catch { _ => { return "." } }
     if parent.is_empty() {
-        ".".clone()
+        "."
     } else {
         parent
     }

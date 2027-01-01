@@ -46,8 +46,8 @@ pub fn from_cli(cli: vmate_blood.cli.args.Cli) -> Settings needs { std.sys.Env, 
         .None => std.sys.Env.var_non_empty("VMATE_DB")
     }
     let db_path = match db_source {
-        .Some(path) => vmate_blood.core.paths.expand(path) catch { _ => { fail .Path { detail: "cannot expand --db path".clone() } } }
-        .None => vmate_blood.core.paths.default_db_path() catch { _ => { fail .Path { detail: "cannot determine database path".clone() } } }
+        .Some(path) => vmate_blood.core.paths.expand(path) catch { _ => { fail .Path { detail: "cannot expand --db path" } } }
+        .None => vmate_blood.core.paths.default_db_path() catch { _ => { fail .Path { detail: "cannot determine database path" } } }
     }
 
     let openvpn_bin = match std.sys.Env.var_non_empty("VMATE_OPENVPN_BIN") {

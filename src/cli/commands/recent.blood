@@ -13,24 +13,24 @@ pub fn last_success_text(at: Option<str>) -> str {
     match at {
         .Some(t) => {
             if t.len() < 16u64 {
-                "-".clone()
+                "-"
             } else {
                 let day = t[0..10].clone()
                 let time = t[11..16].clone()
                 "$day $time"
             }
         }
-        .None => "-".clone()
+        .None => "-"
     }
 }
 
 /// The plain table of `entries`: display names, OSC 8 links on a tty.
 pub fn table_text(entries: Vec<vmate_blood.core.db.models.StoredConfig>) -> str needs { std.sys.Env, std.sys.Stdio } {
     let headers = Vec.new<str>()
-    headers.push("Country".clone())
-    headers.push("Path".clone())
-    headers.push("Last Success".clone())
-    headers.push("Successes".clone())
+    headers.push("Country")
+    headers.push("Path")
+    headers.push("Last Success")
+    headers.push("Successes")
     let rows = Vec.new<Vec<str>>()
     for entry in entries {
         let country = entry.country.clone()
@@ -87,7 +87,7 @@ pub fn run(settings: vmate_blood.cli.settings.Settings, args: vmate_blood.cli.ar
     if args.copy_first {
         let first = match entries.get_cloned(0u64) {
             .Some(entry) => entry.path.clone()
-            .None => "".clone()
+            .None => ""
         }
         match vmate_blood.cli.print.copy_text(first.clone()) {
             .Ok(method) => {

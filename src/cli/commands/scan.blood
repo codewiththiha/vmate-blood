@@ -109,9 +109,9 @@ pub struct PipelineResult {
 /// The progress-bar prefix: `Scanning`, or `Filter: ...` joined.
 fn bar_prefix(codes: Vec<str>) -> str {
     if codes.is_empty() {
-        return "Scanning".clone()
+        return "Scanning"
     }
-    let joined = "".clone()
+    let joined = ""
     let first = true
     for f in codes.view_of() {
         if !first {

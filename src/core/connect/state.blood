@@ -23,7 +23,7 @@ pub fn empty_status(filter: str) -> ConnectionStatus {
     ConnectionStatus {
         connected: false
         candidate: .None
-        message: "".clone()
+        message: ""
         filter: filter.clone()
     }
 }

@@ -341,8 +341,8 @@ pub fn kill_process_tree_graceful(pid: u32)
 /// command's own output never reaches the user's terminal.
 pub fn run_killall_openvpn() -> Result<(), str> needs { std.sys.Process } {
     let cmd = std.sys.command("killall")
-    cmd.args.push("-9".clone())
-    cmd.args.push("openvpn".clone())
+    cmd.args.push("-9")
+    cmd.args.push("openvpn")
     cmd.stdout = std.sys.Stream.Null
     cmd.stderr = std.sys.Stream.Null
     let outcome = try std.sys.Process.run_status(cmd)

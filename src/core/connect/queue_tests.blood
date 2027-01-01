@@ -14,7 +14,7 @@ fn candidates(n: i64) -> Vec<Candidate> {
         out.push(Candidate {
             id: index
             path: "/tmp/c$index.ovpn".clone()
-            country: "JP".clone()
+            country: "JP"
         })
         index = index + 1i64
     }
@@ -114,20 +114,20 @@ test "queue: an empty queue is empty" {
 test "queue: the file name falls back to the country" {
     let named = Candidate {
         id: 1i64
-        path: "/tmp/c1.ovpn".clone()
-        country: "JP".clone()
+        path: "/tmp/c1.ovpn"
+        country: "JP"
     }
     assert file_name(named) == "c1.ovpn"
     let bare = Candidate {
         id: 2i64
-        path: "c2.ovpn".clone()
-        country: "KR".clone()
+        path: "c2.ovpn"
+        country: "KR"
     }
     assert file_name(bare) == "c2.ovpn"
     let root = Candidate {
         id: 3i64
-        path: "/".clone()
-        country: "DE".clone()
+        path: "/"
+        country: "DE"
     }
     assert file_name(root) == "DE"
 }

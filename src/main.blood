@@ -123,13 +123,13 @@ fn captured() -> str needs { std.sys.Stdio.CaptureControl, std.test.Asserts } {
     match got {
         .Ok(text) => text
         .Err(_) => { std.test.fail_msg("capture stdout")
-            "".clone() }
+            "" }
     }
 }
 
 /// A fixed environment with a tester HOME.
 fn test_env() -> std.sys.EnvMap {
-    std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
+    std.sys.EnvMap.from([("HOME", "/home/tester")]) ?? std.sys.EnvMap.empty()
 }
 
 /// A parsed command line with globals at their defaults.
@@ -138,7 +138,7 @@ fn base_cli(move command: vmate_blood.cli.args.Command) -> vmate_blood.cli.args.
         verbose: 0u32
         filter: Vec.new<str>()
         db: .None
-        openvpn_bin: "openvpn".clone()
+        openvpn_bin: "openvpn"
         killall: false
         no_elevate: false
         ipinfo_token: .None
@@ -157,7 +157,7 @@ test "dispatch: doctor runs and exits zero" {
 
 test "dispatch: completions --print exits zero" {
     provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, terminal.TermWakeCtlSys, vmate_blood.core.connect.host.ConnectHost.Quiet, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, vmate_blood.core.ovpn.process.VpnTester.Live, vmate_blood.core.system.killer.ProcessRegistry.Live, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.scan.report.ScanProgress.Silent } {
-        let args = vmate_blood.cli.args.CompletionsArgs { shell: "bash".clone(), print: true }
+        let args = vmate_blood.cli.args.CompletionsArgs { shell: "bash", print: true }
         let code = dispatch(base_cli(.Completions(args)))
         assert code == 0u8
         assert captured().contains("vmate-cli")
@@ -166,7 +166,7 @@ test "dispatch: completions --print exits zero" {
 
 test "dispatch: a command failure reports error and exits one" {
     provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys, terminal.TermWakeCtlSys, vmate_blood.core.connect.host.ConnectHost.Quiet, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.ProcSys, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, std.sys.Signals.Live, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, vmate_blood.core.ovpn.process.VpnTester.Live, vmate_blood.core.system.killer.ProcessRegistry.Live, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.scan.report.ScanProgress.Silent } {
-        let args = vmate_blood.cli.args.CompletionsArgs { shell: "powershell".clone(), print: true }
+        let args = vmate_blood.cli.args.CompletionsArgs { shell: "powershell", print: true }
         let code = dispatch(base_cli(.Completions(args)))
         assert code == 1u8
     }

@@ -86,8 +86,8 @@ fn initial_status() -> vmate_blood.core.connect.state.ConnectionStatus {
     vmate_blood.core.connect.state.ConnectionStatus {
         connected: false
         candidate: .None
-        message: "".clone()
-        filter: "".clone()
+        message: ""
+        filter: ""
     }
 }
 
@@ -98,7 +98,7 @@ pub fn new_state(move filter: str, verbose: bool) -> ConnectState {
         connected_since_ns: 0u64
         has_connected_since: false
         transient_kind: .None
-        transient_text: "".clone()
+        transient_text: ""
         transient_shown_ns: 0u64
         verbose: verbose
         filter: filter
@@ -111,7 +111,7 @@ pub fn new_state(move filter: str, verbose: bool) -> ConnectState {
 fn country_text(status: vmate_blood.core.connect.state.ConnectionStatus) -> str {
     match status.candidate.clone() {
         .Some(candidate) => candidate.country.clone()
-        .None => "-".clone()
+        .None => "-"
     }
 }
 
@@ -119,7 +119,7 @@ fn country_text(status: vmate_blood.core.connect.state.ConnectionStatus) -> str 
 pub fn snapshot(mut st: ConnectState, now_ns: u64) -> PaintSnap {
     if st.transient_kind != .None && now_ns >= st.transient_shown_ns && now_ns - st.transient_shown_ns >= message_ttl_ns() {
         st.transient_kind = .None
-        st.transient_text = "".clone()
+        st.transient_text = ""
     }
     let connected = st.status.connected
     let state_line = if connected {
@@ -129,17 +129,17 @@ pub fn snapshot(mut st: ConnectState, now_ns: u64) -> PaintSnap {
     }
     let file_name = match st.status.candidate.clone() {
         .Some(candidate) => vmate_blood.core.connect.queue.file_name(candidate)
-        .None => "-".clone()
+        .None => "-"
     }
     let uptime = if st.has_connected_since && now_ns >= st.connected_since_ns {
         format_uptime(now_ns - st.connected_since_ns)
     } else {
-        "00:00:00".clone()
+        "00:00:00"
     }
     let message = match st.transient_kind {
         .None => {
             if connected {
-                "".clone()
+                ""
             } else {
                 st.status.message.clone()
             }
@@ -180,7 +180,7 @@ pub fn apply_status(mut st: ConnectState, move status: vmate_blood.core.connect.
         st.transient_shown_ns = now_ns
     } else if was_connected && st.transient_kind == .Connected {
         st.transient_kind = .None
-        st.transient_text = "".clone()
+        st.transient_text = ""
     }
 }
 
@@ -268,8 +268,8 @@ fn env_caps() -> terminal.Caps needs { std.sys.Env } {
         .None => false
     }
     terminal.caps_for_env(
-        std.sys.Env.var_non_empty("TERM") ?? "xterm".clone(),
-        std.sys.Env.var_non_empty("COLORTERM") ?? "".clone(),
+        std.sys.Env.var_non_empty("TERM") ?? "xterm",
+        std.sys.Env.var_non_empty("COLORTERM") ?? "",
         .None,
         std.sys.Env.var_non_empty("TERM_PROGRAM"),
         no_color,
@@ -301,7 +301,7 @@ pub fn open_state(move filter: str, verbose: bool) -> (std.sync.Shared<std.sync.
 /// A headless set of cells (no host): draws paint into the runtime only,
 /// so tests can capture frames without a terminal.
 pub fn headless_state(move filter: str, verbose: bool) -> (std.sync.Shared<std.sync.Mutex<ConnectState>>, std.sync.Shared<std.sync.Mutex<Option<terminal.Host>>>, std.sync.Shared<std.sync.Mutex<Option<terminal.Screen>>>, std.sync.Shared<std.sync.Mutex<tui.Runtime<u8>>>) {
-    let caps = terminal.caps_for_env("xterm-256color".clone(), "truecolor".clone(), .None, .None, false)
+    let caps = terminal.caps_for_env("xterm-256color", "truecolor", .None, .None, false)
     let rt = tui.Runtime.new<u8>(80u16, 24u16, .Dark, caps, tui.RunConfig {})
     let state = std.sync.Shared.new_mutex(new_state(filter, verbose))
     let host_cell: std.sync.Shared<std.sync.Mutex<Option<terminal.Host>>> = std.sync.Shared.new_mutex(.None)
