@@ -53,7 +53,7 @@ test "doctor: checks list fifteen rows in the original order" {
         assert status_of(rows, "DB success count") == "0"
         assert status_of(rows, "DB failed count") == "0"
         assert status_of(rows, "Home") == "/tmp/home"
-        assert status_of(rows, "Config dir") == "/tmp/home/.config/vmate-cli"
+        assert status_of(rows, "Config dir") == "/tmp/home/.config/vmate-blood"
         assert status_of(rows, "Clipboard") == "OSC 52 fallback"
         assert status_of(rows, "ipinfo token") == "default (free key)"
         assert status_of(rows, "killall -9 openvpn") == "disabled (per-process cleanup)"

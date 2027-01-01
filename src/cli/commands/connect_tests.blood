@@ -211,7 +211,7 @@ test "run: empty history message without filter" {
             .Ok(()) => {}
             .Err(message) => { std.test.fail_msg("run failed: $message") }
         }
-        assert captured().contains("No connectable configs in history. Run `vmate-cli scan <dir>` to discover and store configs first.\n")
+        assert captured().contains("No connectable configs in history. Run `vmate-blood scan <dir>` to discover and store configs first.\n")
         assert captured_err().contains("warn: running without root privileges to run OpenVPN connections")
     }
 }
@@ -224,6 +224,6 @@ test "run: empty history message with filter suggests the flag" {
             .Ok(()) => {}
             .Err(message) => { std.test.fail_msg("run failed: $message") }
         }
-        assert captured().contains("No connectable configs matched filter: JP. Run `vmate-cli scan <dir> --filter JP` to find matching configs.\n")
+        assert captured().contains("No connectable configs matched filter: JP. Run `vmate-blood scan <dir> --filter JP` to find matching configs.\n")
     }
 }

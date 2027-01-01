@@ -1,4 +1,4 @@
-/// `vmate-cli doctor`: check the environment, mirroring the Rust command.
+/// `vmate-blood doctor`: check the environment, mirroring the Rust command.
 ///
 /// The checks render in the original order as a plain table. Two rows are
 /// approximations forced by the Blood standard library: the clipboard row

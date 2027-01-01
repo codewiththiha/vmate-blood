@@ -41,7 +41,7 @@ pub fn main() -> u8 needs {
         vmate_blood.core.system.killer.ProcessKiller.Real,
         vmate_blood.core.system.killer.ProcessRegistry.Live,
     } {
-        let parsed = try cli.parse_versioned<vmate_blood.cli.args.Cli>("vmate-cli", "1.2.4", std.os.args())
+        let parsed = try cli.parse_versioned<vmate_blood.cli.args.Cli>("vmate-blood", "0.1.0", std.os.args())
         match parsed {
             .Ok(cli) => dispatch(cli)
             .Err(usage) => {
@@ -158,7 +158,7 @@ test "dispatch: completions --print exits zero" {
         let args = vmate_blood.cli.args.CompletionsArgs { shell: "bash", print: true }
         let code = dispatch(base_cli(.Completions(args)))
         assert code == 0u8
-        assert captured().contains("vmate-cli")
+        assert captured().contains("vmate-blood")
     }
 }
 

@@ -4,8 +4,8 @@
 /// The elevated half of a `sudo` re-exec must resolve the same home, config
 /// directory, database and settings as the invoking user's run. Linux `sudo`
 /// resets `HOME` to `/root`, which used to split vmate's storage in two: an
-/// elevated `scan` wrote `/root/.config/vmate-cli/vmate.db` while `recent`
-/// (which never elevates) read `~/.config/vmate-cli/vmate.db` and reported an
+/// elevated `scan` wrote `/root/.config/vmate-blood/vmate.db` while `recent`
+/// (which never elevates) read `~/.config/vmate-blood/vmate.db` and reported an
 /// empty history. macOS `sudo` keeps `HOME`, so the split only showed up on
 /// Linux. Carrying the environment across `sudo` fixes both.
 ///

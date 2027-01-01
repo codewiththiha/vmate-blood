@@ -1,4 +1,4 @@
-/// `vmate-cli recent`: show previously successful configs.
+/// `vmate-blood recent`: show previously successful configs.
 ///
 /// On a terminal (and without `--no-tui`) the interactive list runs;
 /// otherwise a `--copy-first` shortcut or the plain ASCII table
@@ -76,7 +76,7 @@ pub fn run(settings: vmate_blood.cli.settings.Settings, args: vmate_blood.cli.ar
     }
     if entries.len() == 0u64 {
         if vmate_blood.core.filter.is_empty(settings.filter) {
-            vmate_blood.cli.print.outline("No successful configs found. Run `vmate-cli scan` first.")
+            vmate_blood.cli.print.outline("No successful configs found. Run `vmate-blood scan` first.")
         } else {
             let shown = vmate_blood.core.filter.display(settings.filter)
             vmate_blood.cli.print.outline("No successful configs matched filter: $shown")

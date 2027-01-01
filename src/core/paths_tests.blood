@@ -24,7 +24,7 @@ test "paths: builtin config path shape" {
     provide { std.sys.Env.Fixed(test_env()) } {
         let path = builtin_config_path("vpn-gate", "udp", "host.example", 1194u16) ?? ""
         assert path.ends_with("/builtin/vpn-gate/udp/host.example-1194.ovpn")
-        assert path.starts_with("/home/tester/.config/vmate-cli/")
+        assert path.starts_with("/home/tester/.config/vmate-blood/")
     }
 }
 

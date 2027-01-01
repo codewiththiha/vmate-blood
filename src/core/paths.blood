@@ -49,17 +49,17 @@ pub fn expand(raw: str) -> str needs { std.sys.Env } fails { PathError } {
     raw.clone()
 }
 
-/// The user configuration directory (`$XDG_CONFIG_HOME/vmate-cli` or
-/// `~/.config/vmate-cli`).
+/// The user configuration directory (`$XDG_CONFIG_HOME/vmate-blood` or
+/// `~/.config/vmate-blood`).
 pub fn config_dir() -> str needs { std.sys.Env } fails { PathError } {
     match std.sys.Env.var_non_empty("XDG_CONFIG_HOME") {
-        .Some(base) => std.path.join(base, "vmate-cli")
+        .Some(base) => std.path.join(base, "vmate-blood")
         .None => {
             let home = match std.sys.home_dir() {
                 .Some(h) => h
                 .None => fail .NoHome
             }
-            std.path.join(home, ".config/vmate-cli")
+            std.path.join(home, ".config/vmate-blood")
         }
     }
 }

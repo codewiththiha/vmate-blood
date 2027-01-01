@@ -49,9 +49,9 @@ test "completions: shell names" {
 }
 
 test "completions: scripts name the binary" {
-    assert script_for(cli.Shell.Bash).contains("vmate-cli")
-    assert script_for(cli.Shell.Zsh).contains("vmate-cli")
-    assert script_for(cli.Shell.Fish).contains("vmate-cli")
+    assert script_for(cli.Shell.Bash).contains("vmate-blood")
+    assert script_for(cli.Shell.Zsh).contains("vmate-blood")
+    assert script_for(cli.Shell.Fish).contains("vmate-blood")
 }
 
 test "completions: zsh falls back to ~/.zfunc without a brew dir" {
@@ -60,7 +60,7 @@ test "completions: zsh falls back to ~/.zfunc without a brew dir" {
         candidates.push("/opt/homebrew/share/zsh-completions")
         let target = zsh_target("/home/tester", candidates)
         assert target.fallback
-        assert target.dest == "/home/tester/.zfunc/_vmate-cli"
+        assert target.dest == "/home/tester/.zfunc/_vmate-blood"
     }
 }
 
@@ -71,10 +71,10 @@ test "completions: install writes the bash script and announces it" {
             .Ok(()) => {}
             .Err(message) => { std.test.fail_msg("install failed: $message") }
         }
-        let dest = "/home/tester/.local/share/bash-completion/completions/vmate-cli"
+        let dest = "/home/tester/.local/share/bash-completion/completions/vmate-blood"
         assert exists_or_fail(dest)
         let text = captured()
-        assert text.contains("Installed bash completion for vmate-cli to $dest")
+        assert text.contains("Installed bash completion for vmate-blood to $dest")
         assert text.contains("Restart your shell")
     }
 }
@@ -87,6 +87,6 @@ test "completions: print sends the fish script to stdout" {
             .Err(message) => { std.test.fail_msg("print failed: $message") }
         }
         let text = captured()
-        assert text.contains("vmate-cli")
+        assert text.contains("vmate-blood")
     }
 }

@@ -1,4 +1,4 @@
-/// `vmate-cli connect`: connect to a stored or explicit config with
+/// `vmate-blood connect`: connect to a stored or explicit config with
 /// intelligent retry and skip, mirroring the Rust command.
 ///
 /// The run elevates first (the config directory may need sudo), resolves
@@ -248,7 +248,7 @@ pub fn run_session(
     outcome
 }
 
-/// `vmate-cli connect`: elevate, resolve, queue, and run the session.
+/// `vmate-blood connect`: elevate, resolve, queue, and run the session.
 pub fn run(
     settings: vmate_blood.cli.settings.Settings,
     args: vmate_blood.cli.args.ConnectArgs,
@@ -297,10 +297,10 @@ pub fn run(
     let cell = vmate_blood.cli.db.cell_of(move repo)
     if vmate_blood.core.connect.queue.is_empty(queue) {
         if vmate_blood.core.filter.is_empty(settings.filter) {
-            vmate_blood.cli.print.out("No connectable configs in history. Run `vmate-cli scan <dir>` to discover and store configs first.\n")
+            vmate_blood.cli.print.out("No connectable configs in history. Run `vmate-blood scan <dir>` to discover and store configs first.\n")
         } else {
             let flag = std.text.replace(vmate_blood.core.filter.display(settings.filter), ", ", ",")
-            vmate_blood.cli.print.out("No connectable configs matched filter: ${vmate_blood.core.filter.display(settings.filter)}. Run `vmate-cli scan <dir> --filter $flag` to find matching configs.\n")
+            vmate_blood.cli.print.out("No connectable configs matched filter: ${vmate_blood.core.filter.display(settings.filter)}. Run `vmate-blood scan <dir> --filter $flag` to find matching configs.\n")
         }
         vmate_blood.cli.db.close_cell(move cell)
         return .Ok(())

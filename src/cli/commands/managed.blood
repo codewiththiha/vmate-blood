@@ -1,4 +1,4 @@
-/// `vmate-cli managed`: control an existing NetworkManager VPN profile
+/// `vmate-blood managed`: control an existing NetworkManager VPN profile
 /// without elevating vmate, mirroring the Rust command.
 ///
 /// Linux-only by definition: on any other platform the command refuses
@@ -213,7 +213,7 @@ fn session(uuid: str, watcher: Option<std.sys.SignalWatcher>) -> Result<(), str>
     }
 }
 
-/// `vmate-cli managed <uuid>`: refuse off Linux, validate, then run the
+/// `vmate-blood managed <uuid>`: refuse off Linux, validate, then run the
 /// owned session with confirmed teardown.
 pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Fs, terminal.HostSys } {
     match std.os.target() {

@@ -1,4 +1,4 @@
-/// `vmate-cli all`: scan, store, then connect using only the fresh
+/// `vmate-blood all`: scan, store, then connect using only the fresh
 /// scan's filtered matches, mirroring the Rust command.
 ///
 /// Elevation happens first, then the save-defaults short circuit
@@ -7,7 +7,7 @@
 /// just printed, looked up in the same repository the scan stored to.
 namespace vmate_blood.cli.commands.all
 
-/// `vmate-cli all`: the shared scan pipeline, then the connect session.
+/// `vmate-blood all`: the shared scan pipeline, then the connect session.
 pub fn run(
     settings: vmate_blood.cli.settings.Settings,
     args: vmate_blood.cli.args.AllArgs,

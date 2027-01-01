@@ -1,5 +1,5 @@
 /// Resolution of runtime settings from parsed CLI arguments, mirroring the
-/// Rust `vmate-cli/src/settings.rs`.
+/// Rust `vmate-blood/src/settings.rs`.
 ///
 /// The filter error carries the original's hint text for two-letter country
 /// codes. An explicit `--db` path is `~`-expanded; otherwise the default

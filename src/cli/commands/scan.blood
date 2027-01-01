@@ -1,4 +1,4 @@
-/// `vmate-cli scan`: discover configs, test them concurrently, store and
+/// `vmate-blood scan`: discover configs, test them concurrently, store and
 /// report, mirroring the Rust command.
 ///
 /// The pipeline resolves tunables (explicit flag, then persisted setting,
@@ -303,7 +303,7 @@ pub fn print_report(report: vmate_blood.core.scan.report.ScanReport, db_path: st
     }
 }
 
-/// `vmate-cli scan`: persist defaults when asked, else run the pipeline
+/// `vmate-blood scan`: persist defaults when asked, else run the pipeline
 /// and close the repository before returning.
 pub fn run(
     settings: vmate_blood.cli.settings.Settings,
