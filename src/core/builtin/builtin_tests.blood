@@ -63,3 +63,63 @@ test "builtin: materialize writes generated file once" {
         assert content == build_config(cfg)
     }
 }
+
+test "builtin: remotes are sorted unique and parseable" {
+    let previous = ""
+    let count = 0u64
+    for remote in VPN_GATE_REMOTES {
+        if count > 0u64 {
+            assert previous < remote
+        }
+        assert remote_host_port(remote.clone()).is_some()
+        previous = remote.clone()
+        count = count + 1u64
+    }
+    assert count == 277u64
+}
+
+test "builtin: UDP and TCP enumeration are unique and typed" {
+    let udp = enumerate(.VpnGate, .Udp)
+    let tcp = enumerate(.VpnGate, .Tcp)
+    assert udp.len() == 277u64
+    assert tcp.len() == 277u64
+    let udp_seen = Vec.new<str>()
+    for cfg in udp {
+        assert cfg.provider == Provider.VpnGate
+        assert cfg.proto == Proto.Udp
+        assert !udp_seen.contains(cfg.remote.clone())
+        udp_seen.push(cfg.remote.clone())
+    }
+    let tcp_seen = Vec.new<str>()
+    for cfg in tcp {
+        assert cfg.provider == Provider.VpnGate
+        assert cfg.proto == Proto.Tcp
+        assert !tcp_seen.contains(cfg.remote.clone())
+        tcp_seen.push(cfg.remote.clone())
+    }
+}
+
+fn builtin_test_env() -> std.sys.EnvMap {
+    std.sys.EnvMap.from([("HOME".clone(), "/home/tester".clone())]) ?? std.sys.EnvMap.empty()
+}
+
+test "builtin: paths reconstruct identity and export names" {
+    provide { std.sys.Env.Fixed(builtin_test_env()) } {
+        let base = vmate_blood.core.paths.builtin_dir() ?? "".clone()
+        let path = std.path.join(base, "vpn-gate/tcp/public-vpn-38.opengw.net-1195.ovpn")
+        assert (display_name(path.clone()) ?? "".clone()) == "public-vpn-38.opengw.net-1195"
+        match builtin_from_path(path.clone()) {
+            .Some(cfg) => {
+                assert cfg.provider == Provider.VpnGate
+                assert cfg.proto == Proto.Tcp
+                assert cfg.remote == "remote public-vpn-38.opengw.net 1195"
+            }
+            .None => { std.test.fail_msg("builtin identity") }
+        }
+        assert (export_name(path.clone(), "JP") ?? "".clone()) == "vpn-gate_public-vpn-38.opengw.net-1195_JP.ovpn"
+        assert display_name("/tmp/foo.ovpn".clone()).is_none()
+        assert export_name("/tmp/foo.ovpn".clone(), "JP").is_none()
+        let bad = std.path.join(base, "vpn-gate/udp/just-a-host.ovpn")
+        assert export_name(bad, "JP").is_none()
+    }
+}

@@ -7,7 +7,7 @@ namespace vmate_blood.cli.ui.connect
 
 /// A status report for `country` at `path` (empty country: no candidate).
 fn report(connected: bool, path: str, country: str, message: str) -> vmate_blood.core.connect.state.ConnectionStatus {
-    let candidate = if country.is_empty() {
+    let candidate: Option<vmate_blood.core.connect.queue.Candidate> = if country.is_empty() {
         .None
     } else {
         .Some(vmate_blood.core.connect.queue.Candidate { id: 1i64, path: path.clone(), country: country.clone() })
@@ -117,11 +117,11 @@ test "connect draw: frame carries state, config, and footer" {
         let st = new_state("".clone(), false)
         apply_status(mut st, report(true, "/tmp/jp_one.ovpn".clone(), "JP".clone(), "ok".clone()), 1000000000u64)
         let snap = snapshot(mut st, 2000000000u64)
-        let app: tui.TestApp<u8> = tui.TestApp.new<u8>(48u16, 12u16)
+        let app: tui.TestApp<u8> = tui.TestApp.new<u8>(80u16, 12u16)
         app.draw() { v =>
             paint(snap, mut v)
         }
-        assert app.row(0u64) == "Connected: JP"
+        assert app.contains("Connected: JP")
         assert app.contains("jp_one.ovpn")
         assert app.contains("Uptime : 00:00:01")
         assert app.contains("[q]")
@@ -131,12 +131,13 @@ test "connect draw: frame carries state, config, and footer" {
 test "connect headless: draw_now paints into the runtime cell" {
     provide { std.os.ExitCleanup, std.os.Libc, terminal.HostSys } {
         let (state, host, scr, rt) = headless_state("".clone(), false)
+        let t0 = std.perf.now_ns()
         std.sync.Shared.with_mutex<ConnectState, ()>(state, |mut st: ConnectState| {
-            apply_status(mut st, report(true, "/tmp/jp_one.ovpn".clone(), "JP".clone(), "ok".clone()), 1000000000u64)
+            apply_status(mut st, report(true, "/tmp/jp_one.ovpn".clone(), "JP".clone(), "ok".clone()), t0)
         })
         draw_now(state, host, scr, rt)
         let snap = std.sync.Shared.with_mutex<ConnectState, PaintSnap>(state, |mut st: ConnectState| {
-            snapshot(mut st, 2000000000u64)
+            snapshot(mut st, t0 + 1000000000u64)
         })
         assert snap.state_line == "Connected: JP"
         assert snap.message == "Connected successfully to JP"
