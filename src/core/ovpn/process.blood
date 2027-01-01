@@ -221,12 +221,16 @@ pub fn spawn_error_text(e: SpawnError) -> str {
 
 /// Start `bin` with `args`, capturing its merged output.
 ///
-/// A failure names the binary, the way the original did: a missing OpenVPN
-/// is a setup problem the user must see, not a silent no-op.
+/// A bounded probe is wrapped in `timeout --signal=KILL` so a hung UDP probe
+/// to an unreachable remote is hard-killed on a real OS timer. When `timeout`
+/// is unavailable the wrapper spawn fails and we fall back to a direct spawn,
+/// so probes still run (the monitor's non-blocking read and deadline then
+/// bound them). A failure names the binary: a missing OpenVPN is a setup
+/// problem the user must see, not a silent no-op.
 pub fn spawn_openvpn(bin: str, args: Vec<str>, timeout_ns: u64) -> Result<OpenVpnHandle, SpawnError>
-    needs { std.sys.Process } {
+    needs { std.sys.Process, std.text } {
     // `timeout --signal=KILL` hard-kills a hung UDP probe on a real OS timer.
-    let cmd = if timeout_ns > 0u64 {
+    if timeout_ns > 0u64 {
         let secs = timeout_ns / 1000000000u64
         let ct = if secs < 1u64 { 1u64 } else { secs }
         let ct_text = ""
@@ -238,25 +242,31 @@ pub fn spawn_openvpn(bin: str, args: Vec<str>, timeout_ns: u64) -> Result<OpenVp
         for arg in args {
             wrap.args.push(arg.clone())
         }
-        wrap
-    } else {
-        let direct = std.sys.command(bin)
-        for arg in args {
-            direct.args.push(arg.clone())
+        wrap.stdout = std.sys.Stream.Capture
+        wrap.stderr = std.sys.Stream.MergeStdout
+        let wrapped = try std.sys.spawn_io(wrap, capture_options())
+        match wrapped {
+            .Ok(child) => {
+                let pid = std.sys.IoChild.pid(child)
+                return .Ok(OpenVpnHandle {
+                    child: child
+                    pid: pid
+                    buffer: std.bytes.Bytes.new()
+                    pending: ""
+                })
+            }
+            .Err(_) => {
+                // `timeout` unavailable; fall through to a direct spawn.
+            }
         }
-        direct
+    }
+    let cmd = std.sys.command(bin)
+    for arg in args {
+        cmd.args.push(arg.clone())
     }
     cmd.stdout = std.sys.Stream.Capture
     cmd.stderr = std.sys.Stream.MergeStdout
-    let options = std.sys.SpawnOptions {
-        stdin: std.sys.StdinMode.Null
-        stdout: std.sys.Stream.Capture
-        stderr: std.sys.Stream.MergeStdout
-        own_group: true
-        reset_sigpipe: false
-        detached: false
-    }
-    let outcome = try std.sys.spawn_io(cmd, options)
+    let outcome = try std.sys.spawn_io(cmd, capture_options())
     match outcome {
         .Ok(child) => {
             let pid = std.sys.IoChild.pid(child)
@@ -268,6 +278,20 @@ pub fn spawn_openvpn(bin: str, args: Vec<str>, timeout_ns: u64) -> Result<OpenVp
             })
         }
         .Err(e) => .Err(.Failed { message: "failed to spawn OpenVPN binary: $bin: $e".clone() })
+    }
+}
+
+/// Capture options for spawning OpenVPN or its timeout wrapper: null stdin,
+/// merged stdout/stderr, own process group for clean teardown.
+fn capture_options() -> std.sys.SpawnOptions
+    needs { std.sys.Process } {
+    std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null
+        stdout: std.sys.Stream.Capture
+        stderr: std.sys.Stream.MergeStdout
+        own_group: true
+        reset_sigpipe: false
+        detached: false
     }
 }
 
