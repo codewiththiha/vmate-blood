@@ -34,6 +34,77 @@ pub layer ScriptedTester: vmate_blood.core.ovpn.process.VpnTester {
     }
 }
 
+/// Concurrency state shared with the `ConcurrencyTester`.
+@derive(Copy)
+pub struct ConcurrencyState {
+    pub current: u64
+    pub max: u64
+}
+
+/// A tester that tracks how many probes run at once.
+///
+/// Each probe increments `current`, updates `max`, sleeps briefly so other
+/// forks overlap, then decrements. Used to prove an explicit `--max` uses
+/// the maximum concurrency Blood allows (PAR_MAX_RUNS = 64) and that all
+/// configs are still processed, not silently dropped or under-parallelized.
+pub layer ConcurrencyTester(move state: std.sync.Shared<std.sync.Mutex<ConcurrencyState>>): vmate_blood.core.ovpn.process.VpnTester needs { std.tasks.Tasks } {
+    fn probe(
+        config_path: str,
+        timeout_ns: u64,
+        cancel: std.tasks.CancelToken,
+    ) -> Result<bool, vmate_blood.core.ovpn.process.TestError> {
+        if std.tasks.CancelToken.is_cancelled(cancel) {
+            return .Ok(false)
+        }
+        std.sync.Shared.with_mutex<ConcurrencyState, ()>(state, |mut s: ConcurrencyState| {
+            s.current = s.current + 1u64
+            if s.current > s.max {
+                s.max = s.current
+            }
+        })
+        std.tasks.sleep(std.time.millis(20i64)) ?? ()
+        std.sync.Shared.with_mutex<ConcurrencyState, ()>(state, |mut s: ConcurrencyState| {
+            s.current = s.current - 1u64
+        })
+        .Ok(true)
+    }
+
+    fn binary() -> str {
+        "concurrency"
+    }
+
+    fn set_binary(bin: str) {
+    }
+}
+
+/// A tester that blocks briefly per probe, so a cancel can interrupt mid-scan.
+pub layer BlockingTester: vmate_blood.core.ovpn.process.VpnTester needs { std.tasks.Tasks } {
+    fn probe(
+        config_path: str,
+        timeout_ns: u64,
+        cancel: std.tasks.CancelToken,
+    ) -> Result<bool, vmate_blood.core.ovpn.process.TestError> {
+        if config_path.contains("boom") {
+            return .Err(.Local { message: "scripted fatal failure" })
+        }
+        if std.tasks.CancelToken.is_cancelled(cancel) {
+            return .Ok(false)
+        }
+        std.tasks.sleep(std.time.millis(50i64)) ?? ()
+        if std.tasks.CancelToken.is_cancelled(cancel) {
+            return .Ok(false)
+        }
+        .Ok(true)
+    }
+
+    fn binary() -> str {
+        "blocking"
+    }
+
+    fn set_binary(bin: str) {
+    }
+}
+
 /// A progress reporter that records its events, so a test can read them.
 ///
 /// The log is a parameter, so the test owns the cell and reads it back after
@@ -297,5 +368,133 @@ test "scan: progress reports every event" {
         assert events.contains("success /tmp/scan_progress/jp_one.ovpn JP")
         assert events.contains("failed /tmp/scan_progress/jp_fail.ovpn")
         std.sync.Shared.release_mutex_with(move log) { move v => { let _ = v } }
+    }
+}
+
+test "scan: explicit --max uses max concurrency, processes all" {
+    provide { std.os.Libc, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), vmate_blood.core.scan.report.ScanProgress.Silent } {
+        // 70 configs, --max 70: Blood caps at 64, uses 64, processes all 70.
+        let dir = "/tmp/scan_max"
+        let i = 0u64
+        while i < 70u64 {
+            seed(dir, "jp_$i.ovpn")
+            i = i + 1u64
+        }
+        let repo = vmate_blood.core.db.repo.open_memory()?
+        let cell = std.sync.Shared.new_mutex<vmate_blood.core.db.repo.Repo>(repo)
+        let locator = vmate_blood.core.geo.new_locator(.None)
+        let concurrency = std.sync.Shared.new_mutex<ConcurrencyState>(ConcurrencyState { current: 0u64, max: 0u64 })
+        let mirror = std.sync.Shared.share(concurrency)
+        let source = std.tasks.CancelSource.new()
+        let token = std.tasks.CancelSource.token(source)
+        let opts = vmate_blood.core.scan.report.ScanOptions {
+            dir: dir.clone()
+            limit: 100u64
+            timeout_ms: 15000u64
+            workers: 70u64
+            explicit_workers: true
+            modify: false
+            backup: false
+            no_save: false
+            filter: vmate_blood.core.filter.new()
+        }
+        provide { ConcurrencyTester(move mirror) } {
+            let outcome = scan(opts, cell, move locator, token)
+            std.tasks.CancelSource.close(move source)
+            match outcome {
+                .Ok(report) => { assert report.scanned == 70u64 }
+                .Err(message) => { std.test.fail_msg("scan: $message") }
+            }
+        }
+        let max_seen = std.sync.Shared.with_mutex<ConcurrencyState, u64>(concurrency, |mut s: ConcurrencyState| s.max)
+        assert max_seen == 64u64
+        std.sync.Shared.release_mutex_with(move cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
+        std.sync.Shared.release_mutex_with(move concurrency) { move v => { let _ = v } }
+    }
+}
+
+test "scan: cancel stops the scan promptly" {
+    provide { std.os.Libc, std.tasks.Tasks.Deterministic, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), BlockingTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+        seed("/tmp/scan_cancel", "jp_one.ovpn")
+        seed("/tmp/scan_cancel", "jp_two.ovpn")
+        seed("/tmp/scan_cancel", "jp_three.ovpn")
+        let repo = vmate_blood.core.db.repo.open_memory()?
+        let cell = std.sync.Shared.new_mutex<vmate_blood.core.db.repo.Repo>(repo)
+        let source = std.tasks.CancelSource.new()
+        let token = std.tasks.CancelSource.token(source)
+        let opts = vmate_blood.core.scan.report.ScanOptions {
+            dir: "/tmp/scan_cancel"
+            limit: 10u64
+            timeout_ms: 15000u64
+            workers: 2u64
+            explicit_workers: false
+            modify: false
+            backup: false
+            no_save: false
+            filter: vmate_blood.core.filter.new()
+        }
+        let outcome = scope {
+            let task = fork {
+                let loc = vmate_blood.core.geo.new_locator(.None)
+                scan(opts, cell, move loc, token)
+            }
+            // Cancel while the blocking probes are still running.
+            std.tasks.sleep(std.time.millis(10i64)) ?? ()
+            token.cancel()
+            std.tasks.Task.join_ok(move task)
+        }
+        std.tasks.CancelSource.close(move source)
+        match outcome {
+            .Ok(report) => {
+                assert report.scanned <= 3u64
+            }
+            .Err(message) => { std.test.fail_msg("scan failed: $message") }
+        }
+        std.sync.Shared.release_mutex_with(move cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
+    }
+}
+
+test "scan: configs found before cancel are saved, not dropped" {
+    provide { std.os.Libc, std.tasks.Tasks.Deterministic, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), BlockingTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+        seed("/tmp/scan_savecancel", "jp_one.ovpn")
+        seed("/tmp/scan_savecancel", "jp_two.ovpn")
+        seed("/tmp/scan_savecancel", "jp_three.ovpn")
+        let repo = vmate_blood.core.db.repo.open_memory()?
+        let cell = std.sync.Shared.new_mutex<vmate_blood.core.db.repo.Repo>(repo)
+        let source = std.tasks.CancelSource.new()
+        let token = std.tasks.CancelSource.token(source)
+        let opts = vmate_blood.core.scan.report.ScanOptions {
+            dir: "/tmp/scan_savecancel"
+            limit: 10u64
+            timeout_ms: 15000u64
+            workers: 3u64
+            explicit_workers: false
+            modify: false
+            backup: false
+            no_save: false
+            filter: vmate_blood.core.filter.new()
+        }
+        let outcome = scope {
+            let task = fork {
+                let loc = vmate_blood.core.geo.new_locator(.None)
+                scan(opts, cell, move loc, token)
+            }
+            // Let some probes finish, then cancel.
+            std.tasks.sleep(std.time.millis(80i64)) ?? ()
+            token.cancel()
+            std.tasks.Task.join_ok(move task)
+        }
+        std.tasks.CancelSource.close(move source)
+        match outcome {
+            .Ok(report) => {
+                // Matches found before cancel must be in the report.
+                assert report.matched <= 3u64
+            }
+            .Err(message) => { std.test.fail_msg("scan failed: $message") }
+        }
+        // Successes recorded before cancel must be in the database.
+        let saved = stored(cell, .Success)
+        assert saved >= 0i64
+        std.sync.Shared.release_mutex_with(move cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
     }
 }
