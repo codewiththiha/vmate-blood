@@ -1,0 +1,309 @@
+/// Interactive scan screen: the Rust indicatif progress bar rendered as a
+/// proper `tui.Runtime` frame instead of a hand-drawn stderr line.
+///
+/// The scan itself runs on a forked task and updates a shared state cell
+/// through the `TuiProgress` layer; the main thread owns the terminal host,
+/// the screen, and the runtime, polling keys on a short timer and redrawing
+/// every cycle. This mirrors the `connect` TUI's ownership: the model is a
+/// pure function of the shared counts, the linear host/screen/runtime live
+/// in their own cells, and rendering and key polling are driven by the
+/// caller's loop. Drawing through `tui.Runtime` (alternate screen, resize,
+/// restore) keeps the bar in place and smooth, and the short key poll makes
+/// `q` and Ctrl+C cancel the scan promptly.
+namespace vmate_blood.cli.ui.scan_tui
+
+/// How often the main loop polls keys and redraws (50 ms).
+///
+/// Short enough for a responsive cancel and a smooth bar, long enough to
+/// stay cheap while a scan runs.
+pub fn poll_interval_ns() -> u64 {
+    50000000u64
+}
+
+/// The shared counts and flag behind the bar.
+pub struct ScanTuiState {
+    prefix: str
+    total: u64
+    tested: u64
+    ok: u64
+    matched: u64
+    finished: bool
+}
+
+/// A fresh, unfinished state with the given (already formatted) prefix.
+pub fn new_state(move prefix: str) -> ScanTuiState {
+    ScanTuiState {
+        prefix: prefix
+        total: 0u64
+        tested: 0u64
+        ok: 0u64
+        matched: 0u64
+        finished: false
+    }
+}
+
+/// A render-ready snapshot of the state.
+pub struct PaintSnap {
+    bar: str
+    finished: bool
+}
+
+/// Resolve the state to the bar line to paint, plus the finished flag.
+pub fn snapshot(st: ScanTuiState) -> PaintSnap {
+    let bar = vmate_blood.cli.ui.progress.bar_line(
+        st.prefix,
+        st.total,
+        st.tested,
+        st.ok,
+        st.matched,
+    )
+    PaintSnap {
+        bar: bar,
+        finished: st.finished
+    }
+}
+
+/// The terminal capabilities for this process environment.
+fn env_caps() -> terminal.Caps needs { std.sys.Env } {
+    let no_color = match std.sys.Env.var_non_empty("NO_COLOR") {
+        .Some(_) => true
+        .None => false
+    }
+    terminal.caps_for_env(
+        std.sys.Env.var_non_empty("TERM") ?? "xterm",
+        std.sys.Env.var_non_empty("COLORTERM") ?? "",
+        .None,
+        std.sys.Env.var_non_empty("TERM_PROGRAM"),
+        no_color,
+    )
+}
+
+/// Open the real terminal host, runtime, and screen for a scan session.
+///
+/// Returns the state cell, the host cell, the screen cell, and the runtime
+/// cell; the caller provides the `TuiProgress` layer over the state and
+/// drives the render/poll loop. The first frame is drawn immediately, like
+/// the Rust host's first draw.
+pub fn open_state(move prefix: str) -> (std.sync.Shared<std.sync.Mutex<ScanTuiState>>, std.sync.Shared<std.sync.Mutex<Option<terminal.Host>>>, std.sync.Shared<std.sync.Mutex<Option<terminal.Screen>>>, std.sync.Shared<std.sync.Mutex<tui.Runtime<u8>>>) needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, terminal.HostSys } {
+    let cfg = tui.RunConfig {}
+    let host = tui.open_host(cfg)
+    let size = terminal.Host.size(host)
+    let cols = if size.ws_col > 0u16 { size.ws_col } else { 80u16 }
+    let rows = if size.ws_row > 0u16 { size.ws_row } else { 24u16 }
+    let caps = env_caps()
+    let rt = tui.Runtime.new<u8>(cols, rows, .Dark, caps, cfg)
+    let scr = terminal.Screen.from_caps(caps, .Dark, cols, rows)
+    let state = std.sync.Shared.new_mutex(new_state(prefix))
+    let host_cell = std.sync.Shared.new_mutex(Option.Some(host))
+    let scr_cell = std.sync.Shared.new_mutex(Option.Some(scr))
+    let rt_cell = std.sync.Shared.new_mutex(rt)
+    draw_now(state, host_cell, scr_cell, rt_cell)
+    (state, host_cell, scr_cell, rt_cell)
+}
+
+/// Paint one frame: the bar line, and the cancel hint at the bottom.
+pub fn paint(snap: PaintSnap, mut v: tui.View<u8>) {
+    let bar_style = tui.Style { foreground: ui.tokens.PackedColor.ansi(7u8), bold: true }
+    let hint_style = tui.Style { foreground: ui.tokens.PackedColor.ansi(8u8), dim: true }
+    let status_style = tui.Style { foreground: ui.tokens.PackedColor.ansi(2u8), bold: true }
+    v.col_keyed("root", width: .Fill, height: .Fill, gap: 0u8) { v =>
+        v.text("")
+        v.rich() { v =>
+            v.span(snap.bar.clone(), bar_style)
+        }
+        if snap.finished {
+            v.rich() { v =>
+                v.span("Scan finished", status_style)
+            }
+        }
+        v.text("")
+        v.rich() { v =>
+            v.span("[q] / [ctrl-c]: cancel", hint_style)
+        }
+    }
+}
+
+/// Render the current snapshot, flushing it to the host when present.
+pub fn draw_now(state: std.sync.Shared<std.sync.Mutex<ScanTuiState>>, host: std.sync.Shared<std.sync.Mutex<Option<terminal.Host>>>, scr: std.sync.Shared<std.sync.Mutex<Option<terminal.Screen>>>, rt: std.sync.Shared<std.sync.Mutex<tui.Runtime<u8>>>) needs { std.os.ExitCleanup, std.os.Libc, terminal.HostSys } {
+    let snap = std.sync.Shared.with_mutex<ScanTuiState, PaintSnap>(state, |mut st: ScanTuiState| snapshot(st))
+    std.sync.Shared.with_mutex<tui.Runtime<u8>, ()>(rt, |mut r: tui.Runtime<u8>| {
+        std.sync.Shared.with_mutex<Option<terminal.Host>, ()>(host, |mut ho: Option<terminal.Host>| {
+            match move ho {
+                .Some(h) => {
+                    let size = terminal.Host.size(h)
+                    if size.ws_col > 0u16 && size.ws_row > 0u16 && (r.cols != size.ws_col || r.rows != size.ws_row) {
+                        tui.Runtime.resize(mut r, size.ws_col, size.ws_row)
+                    }
+                    let _ = tui.Runtime.render(mut r, std.perf.now_ns(), |mut v| paint(snap, mut v))
+                    tui.Runtime.flush(mut r, mut h)
+                    ho = .Some(h)
+                }
+                .None => {
+                    ho = .None
+                    let _ = tui.Runtime.render(mut r, std.perf.now_ns(), |mut v| paint(snap, mut v))
+                }
+            }
+        })
+    })
+}
+
+/// Drain decoded events from the screen buffer to a quit command.
+fn drain_quit(mut scr: terminal.Screen, input: [u8]) -> bool {
+    loop {
+        let ev = terminal.Screen.read_event(mut scr, input)
+        if ev is terminal.Event.None {
+            return false
+        }
+        match vmate_blood.cli.ui.input.command_for_event(ev) {
+            .Some(.Quit) => { return true }
+            _ => { }
+        }
+    }
+}
+
+/// Whether a shutdown signal is pending on the optional watcher.
+fn signal_ready(watcher: Option<std.sys.SignalWatcher>) -> bool needs { std.sys.Signals } {
+    match watcher {
+        .Some(w) => {
+            match vmate_blood.core.system.signal.poll_shutdown(w) {
+                .Some(_) => true
+                .None => false
+            }
+        }
+        .None => false
+    }
+}
+
+/// One poll iteration: signal check, then a short key read.
+///
+/// Returns whether a cancel was requested (a quit key or a pending
+/// shutdown signal). On EOF or read failure the host has already restored
+/// the terminal, so the caller can stop polling keys.
+///
+/// The read and the event decode are split into two phases so the host
+/// mutex is released between them — re-locking it while still held would
+/// deadlock. This mirrors `connect.blood`'s `poll_once`.
+pub fn poll_once(host: std.sync.Shared<std.sync.Mutex<Option<terminal.Host>>>, scr: std.sync.Shared<std.sync.Mutex<Option<terminal.Screen>>>, watcher: Option<std.sys.SignalWatcher>, cancel: std.tasks.CancelToken) -> bool needs { std.os.ExitCleanup, std.os.Libc, std.sys.Signals, std.tasks.Tasks, terminal.HostSys } {
+    if signal_ready(watcher) {
+        cancel.cancel()
+        return true
+    }
+    // Phase 1: timed host read; the host mutex is released after this.
+    let data: Vec<u8> = std.sync.Shared.with_mutex<Option<terminal.Host>, Vec<u8>>(host, |mut ho: Option<terminal.Host>| {
+        match move ho {
+            .Some(h) => {
+                let buf: [u8; 64] = [0; 64]
+                let until = std.perf.now_ns() + poll_interval_ns()
+                let n = terminal.Host.read(mut h, until, mut buf)
+                ho = .Some(h)
+                if n > 0 {
+                    let out = Vec.new<u8>()
+                    let i = 0u64
+                    while i < n.to_u64() {
+                        out.push(buf[i])
+                        i = i + 1u64
+                    }
+                    out
+                } else {
+                    Vec.new<u8>()
+                }
+            }
+            .None => {
+                ho = .None
+                Vec.new<u8>()
+            }
+        }
+    })
+    if data.len() == 0u64 {
+        return false
+    }
+    // Phase 2: with the host released, drain screen events to a quit.
+    let quit = std.sync.Shared.with_mutex<Option<terminal.Screen>, bool>(scr, |mut so: Option<terminal.Screen>| {
+        match move so {
+            .Some(s) => {
+                std.sync.Shared.with_mutex<Option<terminal.Host>, ()>(host, |mut ho2: Option<terminal.Host>| {
+                    match move ho2 {
+                        .Some(h2) => {
+                            terminal.Screen.keys_from_host(mut s, h2)
+                            ho2 = .Some(h2)
+                        }
+                        .None => {
+                            ho2 = .None
+                        }
+                    }
+                })
+                let quit = drain_quit(mut s, data.view_of())
+                so = .Some(s)
+                quit
+            }
+            .None => {
+                so = .None
+                false
+            }
+        }
+    })
+    if quit {
+        cancel.cancel()
+    }
+    quit
+}
+
+/// Mark the bar finished and redraw once, so the final state shows.
+pub fn mark_finished(state: std.sync.Shared<std.sync.Mutex<ScanTuiState>>) {
+    std.sync.Shared.with_mutex<ScanTuiState, ()>(state, |mut st: ScanTuiState| {
+        st.finished = true
+    })
+}
+
+/// Release the host, screen, and runtime cells, closing the terminal.
+pub fn close(move state: std.sync.Shared<std.sync.Mutex<ScanTuiState>>, move host: std.sync.Shared<std.sync.Mutex<Option<terminal.Host>>>, move scr: std.sync.Shared<std.sync.Mutex<Option<terminal.Screen>>>, move rt: std.sync.Shared<std.sync.Mutex<tui.Runtime<u8>>>) needs { std.os.ExitCleanup, std.os.Libc, terminal.HostSys } {
+    std.sync.Shared.release_mutex_with(move state) { move st => { let _ = st } }
+    std.sync.Shared.release_mutex_with(move host) { move ho => {
+        match move ho {
+            .Some(h) => { let _ = terminal.Host.close(move h) }
+            .None => { }
+        }
+    } }
+    std.sync.Shared.release_mutex_with(move scr) { move so => { let _ = so } }
+    std.sync.Shared.release_mutex_with(move rt) { move r => { let _ = r } }
+}
+
+/// The progress layer: updates the shared state only.
+///
+/// Drawing is the main loop's job, so the forked scan workers never touch
+/// the terminal directly. This keeps the bar in place and smooth.
+pub layer TuiProgress(move state: std.sync.Shared<std.sync.Mutex<ScanTuiState>>): vmate_blood.core.scan.report.ScanProgress {
+    fn total(total: u64) {
+        std.sync.Shared.with_mutex<ScanTuiState, ()>(state, |mut st: ScanTuiState| {
+            st.total = total
+        })
+    }
+
+    fn tested() {
+        std.sync.Shared.with_mutex<ScanTuiState, ()>(state, |mut st: ScanTuiState| {
+            st.tested = st.tested + 1u64
+        })
+    }
+
+    fn ok() {
+        std.sync.Shared.with_mutex<ScanTuiState, ()>(state, |mut st: ScanTuiState| {
+            st.ok = st.ok + 1u64
+        })
+    }
+
+    fn matched() {
+        std.sync.Shared.with_mutex<ScanTuiState, ()>(state, |mut st: ScanTuiState| {
+            st.matched = st.matched + 1u64
+        })
+    }
+
+    fn success(path: str, country: str) { }
+
+    fn failed(path: str) { }
+
+    fn finish() {
+        std.sync.Shared.with_mutex<ScanTuiState, ()>(state, |mut st: ScanTuiState| {
+            st.finished = true
+        })
+    }
+}

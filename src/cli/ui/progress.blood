@@ -1,12 +1,13 @@
-/// Scan progress reporting for non-verbose scans: the animated bar the
-/// Rust `ProgressReporter` drew with indicatif, rendered by hand to
-/// stderr so stdout stays clean for the final report.
+/// Scan progress bar layout, mirroring the Rust `ProgressReporter` bar the
+/// indicatif template drew: a 14-wide right-aligned prefix, a 40-cell
+/// `#`/`-` bar, a right-aligned percent, and the
+/// `tested {} | ok {} | matched {}` counts message.
 ///
-/// The line shape mirrors the indicatif template
-/// `{prefix:>14} [{bar:40}] {percent:>3}% {msg}` with `##-` progress
-/// characters and a `tested {} | ok {} | matched {}` message. Each update
-/// rewrites the line in place (carriage return + clear-to-end-of-line);
-/// finishing clears it, exactly like `finish_and_clear`.
+/// This module holds the pure line-shape helpers only. The animated bar is
+/// painted by `vmate_blood.cli.ui.scan_tui` as a `tui.Runtime` frame, so the
+/// counts update on a timer and the bar stays in place; the stderr
+/// hand-drawn bar it replaces rendered at odd positions and only redraw on
+/// sparse probe callbacks.
 namespace vmate_blood.cli.ui.progress
 
 /// The mutable counts behind the bar.
@@ -76,57 +77,4 @@ pub fn bar_line(prefix: str, total: u64, tested: u64, ok: u64, matched: u64) -> 
     let percent = if total == 0u64 { 0u64 } else { tested * 100u64 / total }
     let percent_text = pad_left(vmate_blood.cli.print.u64_text(percent), 3u64)
     "$shown_prefix [$bar] $percent_text% tested $tested | ok $ok | matched $matched"
-}
-
-/// Rewrite the current bar line on stderr (CR + line + clear to EOL).
-fn draw_line(line: str) needs { std.os.Libc } {
-    let payload = Vec.new<u8>()
-    payload.push(13u8)
-    for b in std.bytes.of_str(line).view_of() {
-        payload.push(b)
-    }
-    payload.push(27u8)
-    payload.push(91u8)
-    payload.push(75u8)
-    std.os.eprint(std.text.from_utf8_lossy(payload.view_of())) ?? ()
-}
-
-/// The bar reporter: counts updates redraw the line; success/failure
-/// notices are silent here (the verbose reporter prints those).
-pub layer BarProgress(move state: std.sync.Shared<std.sync.Mutex<BarState>>): vmate_blood.core.scan.report.ScanProgress needs { std.os.Libc } {
-    fn total(total: u64) {
-        std.sync.Shared.with_mutex<BarState, ()>(state, |mut st: BarState| {
-            st.total = total
-            draw_line(bar_line(st.prefix, st.total, st.tested, st.ok, st.matched))
-        })
-    }
-
-    fn tested() {
-        std.sync.Shared.with_mutex<BarState, ()>(state, |mut st: BarState| {
-            st.tested = st.tested + 1u64
-            draw_line(bar_line(st.prefix, st.total, st.tested, st.ok, st.matched))
-        })
-    }
-
-    fn ok() {
-        std.sync.Shared.with_mutex<BarState, ()>(state, |mut st: BarState| {
-            st.ok = st.ok + 1u64
-            draw_line(bar_line(st.prefix, st.total, st.tested, st.ok, st.matched))
-        })
-    }
-
-    fn matched() {
-        std.sync.Shared.with_mutex<BarState, ()>(state, |mut st: BarState| {
-            st.matched = st.matched + 1u64
-            draw_line(bar_line(st.prefix, st.total, st.tested, st.ok, st.matched))
-        })
-    }
-
-    fn success(path: str, country: str) { }
-
-    fn failed(path: str) { }
-
-    fn finish() {
-        draw_line("")
-    }
 }

@@ -189,11 +189,10 @@ pub fn pipeline(
     let token = std.tasks.CancelSource.token(source)
     let use_bar = interactive && verbose == 0u64
     let outcome = if use_bar {
-        let state = std.sync.Shared.new_mutex(vmate_blood.cli.ui.progress.new_state(bar_prefix(vmate_blood.core.filter.codes(vmate_blood.core.filter.copy(settings.filter)))))
-        let (host, scr) = vmate_blood.cli.ui.scan_input.open_poller()
+        let prefix = bar_prefix(vmate_blood.core.filter.codes(vmate_blood.core.filter.copy(settings.filter)))
+        let (state, host_cell, scr_cell, rt_cell) = vmate_blood.cli.ui.scan_tui.open_state(prefix)
         let watcher = vmate_blood.cli.ui.scan_input.open_watcher()
         let ipinfo = settings.ipinfo_token.clone()
-        let buf: [u8; 64] = [0; 64]
         let prepared_ch = std.sync.Channel.new<Option<vmate_blood.core.scan.service.PreparedScan>>(1u64)
         let _ = std.sync.Channel.send(prepared_ch, .Some(move prepared))
         let result = scope {
@@ -201,7 +200,7 @@ pub fn pipeline(
                 let prepared = std.sync.Channel.recv(prepared_ch) ?? .None
                 match prepared {
                     .Some(found) => {
-                        provide { vmate_blood.cli.ui.progress.BarProgress(state.share()) } {
+                        provide { vmate_blood.cli.ui.scan_tui.TuiProgress(state.share()) } {
                             let locator = vmate_blood.core.geo.new_locator(ipinfo)
                             vmate_blood.core.scan.service.scan_prepared(options, move found, cell, move locator, token)
                         }
@@ -209,22 +208,21 @@ pub fn pipeline(
                     .None => Result<vmate_blood.core.scan.report.ScanReport, str>.Err("scan input unavailable")
                 }
             }
-            let keys_live = true
             loop {
                 if std.tasks.Task.is_finished(task) {
                     break
                 }
-                if keys_live {
-                    keys_live = vmate_blood.cli.ui.scan_input.poll_once(mut host, mut scr, mut buf, watcher, token)
-                } else {
-                    let _ = std.tasks.CancelToken.wait_timeout(token, 50000000u64)
+                if vmate_blood.cli.ui.scan_tui.poll_once(host_cell, scr_cell, watcher, token) {
+                    token.cancel()
                 }
+                vmate_blood.cli.ui.scan_tui.draw_now(state, host_cell, scr_cell, rt_cell)
             }
             let joined = std.tasks.Task.join_ok(move task)
-            std.sync.Shared.release_mutex_with(move state) { move _st => { } }
+            vmate_blood.cli.ui.scan_tui.mark_finished(state)
+            vmate_blood.cli.ui.scan_tui.draw_now(state, host_cell, scr_cell, rt_cell)
             joined
         }
-        terminal.Host.close(move host)
+        vmate_blood.cli.ui.scan_tui.close(state, host_cell, scr_cell, rt_cell)
         vmate_blood.cli.ui.scan_input.close_watcher(watcher)
         std.sync.Channel.close(prepared_ch)
         std.sync.Channel.release(move prepared_ch)
