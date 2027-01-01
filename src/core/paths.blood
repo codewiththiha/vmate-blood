@@ -76,7 +76,7 @@ pub fn default_db_path() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process
         std.sys.Fs.make_dir_all(dir)?
     }
     // A directory created by an elevated run belongs to root: hand it back.
-    vmate_blood.core.system.root.repair_ownership(dir.clone())
+    vmate_blood.core.system.root.repair_ownership(dir)
     std.path.join(dir, "vmate.db")
 }
 

@@ -29,15 +29,15 @@ pub fn sanitize_filename(name: str, country: str) -> str {
 
 /// Replace path separators and other reserved characters with underscores.
 fn replace_reserved(s: str) -> str {
-    let s = s.replace("/", "_")
-    let s = s.replace("\\", "_")
-    let s = s.replace(":", "_")
-    let s = s.replace("*", "_")
-    let s = s.replace("?", "_")
-    let s = s.replace("\"", "_")
-    let s = s.replace("<", "_")
-    let s = s.replace(">", "_")
-    s.replace("|", "_")
+    let out = s.replace("/", "_")
+    let out = out.replace("\\", "_")
+    let out = out.replace(":", "_")
+    let out = out.replace("*", "_")
+    let out = out.replace("?", "_")
+    let out = out.replace("\"", "_")
+    let out = out.replace("<", "_")
+    let out = out.replace(">", "_")
+    out.replace("|", "_")
 }
 
 /// Desired exported file name for a source config, honoring built-in names.

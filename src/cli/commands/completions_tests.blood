@@ -21,7 +21,7 @@ fn captured() -> str needs { std.sys.Stdio.CaptureControl, std.test.Asserts } {
 
 /// Whether `path` exists, failing the test when the probe itself fails.
 fn exists_or_fail(path: str) -> bool needs { std.sys.Fs, std.test.Asserts } {
-    let got = try std.sys.Fs.exists(path.clone())
+    let got = try std.sys.Fs.exists(path)
     match got {
         .Ok(found) => found
         .Err(_) => { std.test.fail_msg("exists")
@@ -72,7 +72,7 @@ test "completions: install writes the bash script and announces it" {
             .Err(message) => { std.test.fail_msg("install failed: $message") }
         }
         let dest = "/home/tester/.local/share/bash-completion/completions/vmate-cli"
-        assert exists_or_fail(dest.clone())
+        assert exists_or_fail(dest)
         let text = captured()
         assert text.contains("Installed bash completion for vmate-cli to $dest")
         assert text.contains("Restart your shell")

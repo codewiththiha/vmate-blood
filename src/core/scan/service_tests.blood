@@ -105,15 +105,15 @@ fn options(
 
 /// Write a config file into the scan directory.
 fn seed(dir: str, name: str) needs { std.sys.Fs, std.test.Asserts } {
-    std.sys.Fs.make_dir_all(dir.clone()) ?? std.test.fail_msg("make dir")
+    std.sys.Fs.make_dir_all(dir) ?? std.test.fail_msg("make dir")
     let body = "client\ndev tun\nremote vpn.example.com 1194\n"
-    std.sys.Fs.write(std.path.join(dir.clone(), name.clone()), std.bytes.of_str(body)) ?? std.test.fail_msg("seed")
+    std.sys.Fs.write(std.path.join(dir, name), std.bytes.of_str(body)) ?? std.test.fail_msg("seed")
 }
 
 /// A filter that only lets `code` through.
 fn filter_of(code: str) -> vmate_blood.core.filter.CountryFilter needs { std.test.Asserts } {
     let filter = vmate_blood.core.filter.new()
-    vmate_blood.core.filter.add(mut filter, code.clone()) catch { e => {
+    vmate_blood.core.filter.add(mut filter, code) catch { e => {
         std.test.fail_msg(vmate_blood.core.country.error_text(e))
     } }
     filter

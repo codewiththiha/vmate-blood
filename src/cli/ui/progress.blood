@@ -97,28 +97,28 @@ pub layer BarProgress(move state: std.sync.Shared<std.sync.Mutex<BarState>>): vm
     fn total(total: u64) {
         std.sync.Shared.with_mutex<BarState, ()>(state, |mut st: BarState| {
             st.total = total
-            draw_line(bar_line(st.prefix.clone(), st.total, st.tested, st.ok, st.matched))
+            draw_line(bar_line(st.prefix, st.total, st.tested, st.ok, st.matched))
         })
     }
 
     fn tested() {
         std.sync.Shared.with_mutex<BarState, ()>(state, |mut st: BarState| {
             st.tested = st.tested + 1u64
-            draw_line(bar_line(st.prefix.clone(), st.total, st.tested, st.ok, st.matched))
+            draw_line(bar_line(st.prefix, st.total, st.tested, st.ok, st.matched))
         })
     }
 
     fn ok() {
         std.sync.Shared.with_mutex<BarState, ()>(state, |mut st: BarState| {
             st.ok = st.ok + 1u64
-            draw_line(bar_line(st.prefix.clone(), st.total, st.tested, st.ok, st.matched))
+            draw_line(bar_line(st.prefix, st.total, st.tested, st.ok, st.matched))
         })
     }
 
     fn matched() {
         std.sync.Shared.with_mutex<BarState, ()>(state, |mut st: BarState| {
             st.matched = st.matched + 1u64
-            draw_line(bar_line(st.prefix.clone(), st.total, st.tested, st.ok, st.matched))
+            draw_line(bar_line(st.prefix, st.total, st.tested, st.ok, st.matched))
         })
     }
 

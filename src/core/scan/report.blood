@@ -1,7 +1,7 @@
 /// Scan options, progress reporting and the final report, mirroring
 /// `scan/report.rs`.
 ///
-/// The report text lines are CLI concerns (P07); this module keeps the
+/// The report text lines are CLI concerns; this module keeps the
 /// data shapes and the summary helpers only. Progress callbacks live in
 /// the CLI layer too, so the core stays free of stdio.
 namespace vmate_blood.core.scan.report
@@ -95,7 +95,7 @@ pub fn match_path(m: ScanMatch) -> str {
 
 /// The country of a matched config, as text.
 pub fn match_country(m: ScanMatch) -> str {
-    vmate_blood.core.country.text(m.country.clone())
+    vmate_blood.core.country.text(m.country)
 }
 
 /// Receives progress updates from the scan service.

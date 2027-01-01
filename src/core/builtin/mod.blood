@@ -8,7 +8,7 @@
 namespace vmate_blood.core.builtin
 
 /// OpenVPN transport protocol.
-@derive(Eq)
+@derive(Copy, Eq)
 pub enum Proto {
     Udp
     Tcp
@@ -34,7 +34,7 @@ pub fn proto_from_name(name: str) -> Option<Proto> {
 }
 
 /// A built-in VPN provider.
-@derive(Eq)
+@derive(Copy, Eq)
 pub enum Provider {
     VpnGate
 }
@@ -361,7 +361,7 @@ pub fn remotes(p: Provider) -> [str; 277] {
 pub fn enumerate(p: Provider, proto: Proto) -> Vec<BuiltinConfig> {
     let out = Vec.new<BuiltinConfig>()
     for remote in VPN_GATE_REMOTES {
-        out.push(BuiltinConfig { provider: p.clone(), remote: remote.clone(), proto: proto.clone() })
+        out.push(BuiltinConfig { provider: p, remote: remote.clone(), proto: proto })
     }
     out
 }
@@ -516,7 +516,7 @@ pub fn export_name(path: str, country: str) -> Option<str> needs { std.sys.Env }
         .Some(c) => c
         .None => { return .None }
     }
-    let hp = match host_port(cfg.clone()) {
+    let hp = match host_port(cfg) {
         .Some(p) => p
         .None => { return .None }
     }

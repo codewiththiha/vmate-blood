@@ -35,7 +35,7 @@ test "geo: memo round trip" {
     let unknown_first = vmate_blood.core.geo.cache.get_view(memo, "1.2.3.4")
     assert unknown_first.is_none()
     let jp = vmate_blood.core.country.parse("JP") ?? vmate_blood.core.country.CountryCode.unknown()
-    vmate_blood.core.geo.cache.set(mut memo, "1.2.3.4", jp.clone())
+    vmate_blood.core.geo.cache.set(mut memo, "1.2.3.4", jp)
     let got = vmate_blood.core.geo.cache.get_view(memo, "1.2.3.4")
     let text = match got {
         .Some(code) => vmate_blood.core.country.text(code)

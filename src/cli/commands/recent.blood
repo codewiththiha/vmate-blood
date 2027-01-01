@@ -34,11 +34,11 @@ pub fn table_text(entries: Vec<vmate_blood.core.db.models.StoredConfig>) -> str 
     let rows = Vec.new<Vec<str>>()
     for entry in entries {
         let country = entry.country.clone()
-        let path = match vmate_blood.core.builtin.display_name(entry.path.clone()) {
+        let path = match vmate_blood.core.builtin.display_name(entry.path) {
             .Some(name) => name
             .None => {
                 if vmate_blood.cli.ui.term.stdout_tty() {
-                    match vmate_blood.cli.ui.hyperlink.osc8_file_hyperlink(entry.path.clone()) {
+                    match vmate_blood.cli.ui.hyperlink.osc8_file_hyperlink(entry.path) {
                         .Some(link) => link
                         .None => entry.path.clone()
                     }
@@ -47,7 +47,7 @@ pub fn table_text(entries: Vec<vmate_blood.core.db.models.StoredConfig>) -> str 
                 }
             }
         }
-        let last = last_success_text(entry.last_success_at.clone())
+        let last = last_success_text(entry.last_success_at)
         let successes = vmate_blood.cli.print.i64_text(entry.success_count)
         let row = Vec.new<str>()
         row.push(country)
@@ -61,7 +61,7 @@ pub fn table_text(entries: Vec<vmate_blood.core.db.models.StoredConfig>) -> str 
 
 /// Run the recent command: copy-first, the plain table, then the export.
 pub fn run(settings: vmate_blood.cli.settings.Settings, args: vmate_blood.cli.args.RecentArgs) -> Result<(), str> needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, terminal.HostSys, terminal.TermWakeCtlSys } {
-    let repo = match vmate_blood.cli.db.open_db(settings.db_path.clone()) {
+    let repo = match vmate_blood.cli.db.open_db(settings.db_path) {
         .Ok(found) => found
         .Err(message) => { return .Err(message) }
     }
@@ -89,7 +89,7 @@ pub fn run(settings: vmate_blood.cli.settings.Settings, args: vmate_blood.cli.ar
             .Some(entry) => entry.path.clone()
             .None => ""
         }
-        match vmate_blood.cli.print.copy_text(first.clone()) {
+        match vmate_blood.cli.print.copy_text(first) {
             .Ok(method) => {
                 vmate_blood.cli.print.outline("Copied: $first ($method)")
             }

@@ -30,7 +30,7 @@ pub enum Phase2Action {
 }
 
 /// What a user command means in a connected session.
-@derive(Eq)
+@derive(Copy, Eq)
 pub enum Phase2Command {
     /// Keep monitoring.
     Continue

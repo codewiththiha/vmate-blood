@@ -29,7 +29,7 @@ fn stored(path: str, country: str) -> vmate_blood.core.db.models.StoredConfig {
 /// A filter that only lets `code` through.
 fn filter_of(code: str) -> vmate_blood.core.filter.CountryFilter needs { std.test.Asserts } {
     let filter = vmate_blood.core.filter.new()
-    vmate_blood.core.filter.add(mut filter, code.clone()) catch { e => {
+    vmate_blood.core.filter.add(mut filter, code) catch { e => {
         std.test.fail_msg(vmate_blood.core.country.error_text(e))
     } }
     filter
@@ -42,7 +42,7 @@ fn test_env() -> std.sys.EnvMap {
 
 /// Whether `path` exists, failing the test when the probe itself fails.
 fn exists_or_fail(path: str) -> bool needs { std.sys.Fs, std.test.Asserts } {
-    let got = try std.sys.Fs.exists(path.clone())
+    let got = try std.sys.Fs.exists(path)
     match got {
         .Ok(found) => found
         .Err(_) => { std.test.fail_msg("exists")

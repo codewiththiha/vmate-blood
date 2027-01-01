@@ -33,7 +33,7 @@ pub fn file_name(candidate: Candidate) -> str {
     if path.is_empty() {
         return candidate.country.clone()
     }
-    let parent = std.path.parent(path.clone()) catch { e => {
+    let parent = std.path.parent(path) catch { e => {
         let _e = e
         return candidate.country.clone()
     } }
@@ -45,7 +45,7 @@ pub fn file_name(candidate: Candidate) -> str {
     }
     let prefix = parent.clone()
     prefix.push("/")
-    if !path.starts_with(prefix.clone()) {
+    if !path.starts_with(prefix) {
         return candidate.country.clone()
     }
     path[prefix.len()..path.len()].clone()

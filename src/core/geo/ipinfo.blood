@@ -59,7 +59,7 @@ pub fn lookup_url(ip: str, token: str) -> str {
 /// Returns `.None` on any failure (HTTP error, timeout, parse error) —
 /// callers degrade to `UNKNOWN` and keep going. Without a token this
 /// returns `.None` immediately rather than hitting a 403.
-pub fn lookup_country(ip: str, token: Option<str>) -> Option<vmate_blood.core.country.CountryCode> needs { http.Client, std.sys.Clock } {
+pub fn lookup_country(ip: str, token: Option<str>) -> Option<vmate_blood.core.country.CountryCode> needs { http.Client } {
     let t = match token {
         .Some(value) => value
         .None => { return .None }

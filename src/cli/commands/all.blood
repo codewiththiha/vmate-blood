@@ -27,7 +27,6 @@ pub fn run(
     std.tasks.Tasks,
     terminal.HostSys,
     http.Client,
-    vmate_blood.core.connect.host.ConnectHost,
     vmate_blood.core.ovpn.process.VpnTester,
     vmate_blood.core.scan.report.ScanProgress,
     vmate_blood.core.system.killer.ProcessKiller,
@@ -40,7 +39,7 @@ pub fn run(
     }
     if settings.save_defaults {
         let path = vmate_blood.core.paths.settings_path() catch { _ => { return .Err("cannot resolve the settings path") } }
-        let scanned = vmate_blood.cli.commands.scan.persist_defaults(args.scan, path.clone())
+        let scanned = vmate_blood.cli.commands.scan.persist_defaults(args.scan, path)
         match scanned {
             .Err(message) => { return .Err(message) }
             .Ok(()) => {}
@@ -63,7 +62,7 @@ pub fn run(
         vmate_blood.cli.db.close_cell(move result.cell)
         return .Ok(())
     }
-    let found = candidates_of(result.report.matched_configs.clone(), result.cell)
+    let found = candidates_of(result.report.matched_configs, result.cell)
     let candidates = match found {
         .Ok(list) => list
         .Err(message) => {

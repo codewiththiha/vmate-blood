@@ -69,7 +69,7 @@ pub fn open(path: str) -> Repo needs { std.sys.Fs, std.sys.Random, std.sys.Env, 
 /// Hand the database — and its WAL sidecars — back to the user who invoked
 /// sudo. Best effort: a failed repair must never fail a scan or a connect.
 fn repair_db_ownership(path: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    vmate_blood.core.system.root.repair_ownership(path.clone())
+    vmate_blood.core.system.root.repair_ownership(path)
     let parent = std.path.parent(path) catch { e => {
         let _e = e
         return

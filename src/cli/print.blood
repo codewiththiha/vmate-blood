@@ -147,13 +147,13 @@ pub fn table(headers: Vec<str>, rows: Vec<Vec<str>>) -> str {
         r = r + 1u64
     }
     let out = ""
-    out.push(border(widths.clone()))
-    out.push(row_line(headers, widths.clone()))
-    out.push(border(widths.clone()))
+    out.push(border(widths))
+    out.push(row_line(headers, widths))
+    out.push(border(widths))
     let r2 = 0u64
     while r2 < rows.len() {
         let row = rows.get_cloned(r2) ?? Vec.new<str>()
-        out.push(row_line(row, widths.clone()))
+        out.push(row_line(row, widths))
         r2 = r2 + 1u64
     }
     out.push(border(widths))
@@ -176,7 +176,7 @@ pub fn copy_text(text: str) -> Result<str, str> needs { std.sys.Stdio, std.sys.F
         payload.push(byte)
     }
     payload.push(7u8)
-    std.sys.Fs.write("/dev/tty", payload.clone()) catch {
+    std.sys.Fs.write("/dev/tty", payload) catch {
         _ => {
             std.sys.Stdio.write_out(payload.view_of()) catch {
                 _ => { return .Err("cannot open /dev/tty for OSC 52 copy") }

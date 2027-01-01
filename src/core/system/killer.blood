@@ -29,6 +29,7 @@ pub const CLEANUP_GRACE_NS: u64 = 750000000u64
 pub const REAP_POLL_NS: u64 = 25000000u64
 
 /// The state behind the process-killer layers.
+@derive(Copy)
 struct KillerState {
     /// Whether the global `killall -9 openvpn` sweep is enabled.
     killall_enabled: bool,

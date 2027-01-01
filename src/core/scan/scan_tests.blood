@@ -2,7 +2,7 @@
 /// and the final report (match sorting by path, saved_to_db flag, filter
 /// display), mirroring `scan/resources.rs` and `scan/report.rs`.
 ///
-/// The concurrent scan loop itself lands with the process layer (P06); the
+/// The concurrent scan loop itself lands with the process layer; the
 /// pure pieces are covered here so regressions surface early.
 namespace vmate_blood.core.scan
 

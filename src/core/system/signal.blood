@@ -9,7 +9,7 @@
 namespace vmate_blood.core.system.signal
 
 /// Why the application is shutting down.
-@derive(Eq, Show)
+@derive(Copy, Eq, Show)
 pub enum ShutdownReason {
     /// Ctrl+C — SIGINT.
     CtrlC

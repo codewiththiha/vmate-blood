@@ -91,8 +91,8 @@ fn connect_args() -> vmate_blood.cli.args.ConnectArgs {
 
 /// Seed one config file in the fixture directory.
 fn seed(dir: str, name: str) needs { std.sys.Fs, std.test.Asserts } {
-    std.sys.Fs.make_dir_all(dir.clone()) ?? std.test.fail_msg("seed dir")
-    let path = std.path.join(dir.clone(), name.clone())
+    std.sys.Fs.make_dir_all(dir) ?? std.test.fail_msg("seed dir")
+    let path = std.path.join(dir, name)
     std.sys.Fs.write(path, std.bytes.of_str("client\nremote example.com 1194\n")) ?? std.test.fail_msg("seed config")
 }
 

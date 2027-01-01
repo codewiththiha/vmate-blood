@@ -13,12 +13,12 @@ pub fn checks(settings: vmate_blood.cli.settings.Settings) -> Vec<Vec<str>> need
     let rows = Vec.new<Vec<str>>()
     let bin_name = settings.openvpn_bin.clone()
     let bin_label = "OpenVPN binary ($bin_name)"
-    rows.push([bin_label, status_text(binary_exists(settings.openvpn_bin.clone()))])
+    rows.push([bin_label, status_text(binary_exists(settings.openvpn_bin))])
     rows.push(["killall", status_text(binary_exists("killall"))])
 
     let db_path = settings.db_path.clone()
     let db_label = "SQLite DB ($db_path)"
-    let opened = try vmate_blood.core.db.repo.open(db_path.clone())
+    let opened = try vmate_blood.core.db.repo.open(db_path)
     match opened {
         .Ok(repo) => {
             rows.push([db_label.clone(), "ok"])
@@ -147,7 +147,7 @@ fn platform_text() -> str {
 /// Whether the database — and the directory holding it — can be used by the
 /// current user, judged from permission bits (see the module note).
 fn storage_status(db_path: str) -> str needs { std.sys.Fs } {
-    let dir = parent_of(db_path.clone())
+    let dir = parent_of(db_path)
     if dir_blocked(dir.clone()) {
         return "blocked ($dir is not writable)"
     }

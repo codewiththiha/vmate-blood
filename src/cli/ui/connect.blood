@@ -26,7 +26,7 @@ pub fn log_cap() -> u64 {
 }
 
 /// Which kind of transient overlay is showing, if any.
-@derive(Eq)
+@derive(Copy, Eq)
 pub enum TransientKind {
     /// No overlay; the status message (or nothing) shows.
     None
@@ -123,9 +123,9 @@ pub fn snapshot(mut st: ConnectState, now_ns: u64) -> PaintSnap {
     }
     let connected = st.status.connected
     let state_line = if connected {
-        "Connected: ${country_text(st.status.clone())}"
+        "Connected: ${country_text(st.status)}"
     } else {
-        "Connecting: ${country_text(st.status.clone())}"
+        "Connecting: ${country_text(st.status)}"
     }
     let file_name = match st.status.candidate.clone() {
         .Some(candidate) => vmate_blood.core.connect.queue.file_name(candidate)
@@ -174,7 +174,7 @@ pub fn apply_status(mut st: ConnectState, move status: vmate_blood.core.connect.
     let was_connected = st.status.connected
     st.status = status
     if st.status.connected {
-        let country = country_text(st.status.clone())
+        let country = country_text(st.status)
         st.transient_kind = .Connected
         st.transient_text = "Connected successfully to $country"
         st.transient_shown_ns = now_ns
@@ -452,7 +452,7 @@ pub layer ConnectTui(state: std.sync.Shared<std.sync.Mutex<ConnectState>>, host:
     }
 
     fn copy(text: str) {
-        let message = match vmate_blood.cli.print.copy_text(text.clone()) {
+        let message = match vmate_blood.cli.print.copy_text(text) {
             .Ok(method) => "Copied: $text ($method)"
             .Err(e) => "copy failed: $e".clone()
         }

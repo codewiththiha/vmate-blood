@@ -20,7 +20,6 @@ pub fn main() -> u8 needs {
     std.sys.Poll,
     std.sys.Process,
     std.sys.Random,
-    std.sys.Signals,
     std.sys.Stdio,
     std.sys.TlsRoots,
 } {
@@ -75,7 +74,6 @@ pub fn dispatch(cli: vmate_blood.cli.args.Cli) -> u8 needs {
     terminal.HostSys,
     terminal.TermWakeCtlSys,
     http.Client,
-    vmate_blood.core.connect.host.ConnectHost,
     vmate_blood.core.ovpn.process.VpnTester,
     vmate_blood.core.scan.report.ScanProgress,
     vmate_blood.core.system.killer.ProcessKiller,
@@ -95,7 +93,7 @@ pub fn dispatch(cli: vmate_blood.cli.args.Cli) -> u8 needs {
             vmate_blood.cli.commands.doctor.run(settings)
             0u8
         }
-        .Completions(args) => finish(vmate_blood.cli.commands.completions.run(args.shell.clone(), args.print))
+        .Completions(args) => finish(vmate_blood.cli.commands.completions.run(args.shell, args.print))
         .Export(args) => finish(vmate_blood.cli.commands.export.run(settings, args))
         .Recent(args) => finish(vmate_blood.cli.commands.recent.run(settings, args))
         .Scan(args) => finish(vmate_blood.cli.commands.scan.run(settings, args, verbose))

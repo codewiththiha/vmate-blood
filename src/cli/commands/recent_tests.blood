@@ -62,7 +62,7 @@ fn test_settings(db_path: str, filter: vmate_blood.core.filter.CountryFilter) ->
 /// A filter that only lets `code` through.
 fn filter_of(code: str) -> vmate_blood.core.filter.CountryFilter needs { std.test.Asserts } {
     let filter = vmate_blood.core.filter.new()
-    vmate_blood.core.filter.add(mut filter, code.clone()) catch { e => {
+    vmate_blood.core.filter.add(mut filter, code) catch { e => {
         std.test.fail_msg(vmate_blood.core.country.error_text(e))
     } }
     filter

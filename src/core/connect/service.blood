@@ -18,6 +18,7 @@
 namespace vmate_blood.core.connect.service
 
 /// Options for a connect session.
+@derive(Copy)
 pub struct ConnectOptions {
     /// How long the handshake may take before it counts as a failure.
     connect_timeout_ns: u64
@@ -64,7 +65,7 @@ priv fn killall_enabled(options: ConnectOptions) -> bool {
 }
 
 /// What a failed attempt should do with the same config.
-@derive(Eq)
+@derive(Copy, Eq)
 pub enum RetryDecision {
     /// Retry the config once more.
     Retry
@@ -77,6 +78,7 @@ pub enum RetryDecision {
 ///
 /// Synchronous and process-free, so the retry policy is unit-testable
 /// without spawning OpenVPN.
+@derive(Copy)
 pub struct RetryBudget {
     /// How many failed attempts are allowed before the config is dropped.
     max: u32
@@ -114,7 +116,7 @@ pub fn failures(budget: RetryBudget) -> u32 {
 }
 
 /// What a finished attempt means for the session.
-@derive(Eq)
+@derive(Copy, Eq)
 pub enum AttemptAction {
     /// The handshake succeeded: monitor the connected session.
     Connected
@@ -266,7 +268,7 @@ pub fn run(
     let result = run_queue(move queue, options, repo, bin, cancel, watcher)
     vmate_blood.core.system.killer.cleanup_all()
     match watcher {
-        .Some(w) => { let _ = try std.sys.Signals.close(move w) }
+        .Some(w) => { std.sys.Signals.close(move w) ?? () }
         .None => {}
     }
     result
@@ -310,7 +312,7 @@ fn run_queue(
             let message = if reconnecting {
                 reconnect_message(candidate.country)
             } else {
-                attempt_message(candidate.country, budget, last_reason.clone())
+                attempt_message(candidate.country, budget, last_reason)
             }
             vmate_blood.core.connect.host.ConnectHost.status(vmate_blood.core.connect.state.ConnectionStatus {
                 connected: false
@@ -389,7 +391,7 @@ fn run_queue(
                                     break
                                 }
                                 _ => {
-                                    vmate_blood.core.connect.host.ConnectHost.notify(retry_notice(reason.clone(), candidate.country))
+                                    vmate_blood.core.connect.host.ConnectHost.notify(retry_notice(reason, candidate.country))
                                 }
                             }
                         }
@@ -446,7 +448,6 @@ fn monitor_handshake(
     watcher: Option<std.sys.SignalWatcher>,
 ) -> vmate_blood.core.ovpn.process.ConnectOutcome needs {
     std.sys.Clock,
-    std.sys.Process,
     std.sys.Signals,
     std.tasks.Tasks,
     vmate_blood.core.connect.host.ConnectHost,
@@ -464,7 +465,7 @@ fn monitor_handshake(
         let slice = if remaining > MONITOR_SLICE_NS { MONITOR_SLICE_NS } else { remaining }
         let lines = vmate_blood.core.ovpn.process.read_lines(mut handle, slice)
         for line in lines {
-            vmate_blood.core.connect.host.ConnectHost.log(line.clone())
+            vmate_blood.core.connect.host.ConnectHost.log(line)
             match vmate_blood.core.ovpn.process.connect_outcome_of(line) {
                 .Some(outcome) => { return outcome }
                 .None => {}
@@ -493,8 +494,6 @@ fn monitor_connected(
     cancel: std.tasks.CancelToken,
     watcher: Option<std.sys.SignalWatcher>,
 ) -> Result<vmate_blood.core.connect.session.Phase2Exit, str> needs {
-    std.sys.Clock,
-    std.sys.Process,
     std.sys.Signals,
     std.tasks.Tasks,
     vmate_blood.core.connect.host.ConnectHost,
@@ -502,7 +501,7 @@ fn monitor_connected(
     vmate_blood.core.connect.host.ConnectHost.status(vmate_blood.core.connect.state.ConnectionStatus {
         connected: true
         candidate: .Some(candidate.clone())
-        message: connected_message(candidate.country.clone())
+        message: connected_message(candidate.country)
         filter: ""
     })
     loop {
@@ -519,7 +518,7 @@ fn monitor_connected(
         }
         let lines = vmate_blood.core.ovpn.process.read_lines(mut handle, MONITOR_SLICE_NS)
         for line in lines {
-            vmate_blood.core.connect.host.ConnectHost.log(line.clone())
+            vmate_blood.core.connect.host.ConnectHost.log(line)
             match vmate_blood.core.connect.session.phase2_action(line) {
                 .Continue => {}
                 .Crashed { reason } => { return .Ok(.Crashed { reason: reason }) }
@@ -541,7 +540,7 @@ fn repo_drop(
     std.sys.Fs,
     vmate_blood.core.connect.host.ConnectHost,
 } {
-    repo_delete(repo, candidate.path.clone())
+    repo_delete(repo, candidate.path)
     vmate_blood.core.connect.host.ConnectHost.notify(drop_message(vmate_blood.core.connect.queue.file_name(candidate), failures))
 }
 
@@ -581,9 +580,9 @@ fn repo_delete(repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Rep
 /// read, and the country is re-validated from the candidate text: exactly
 /// the original's `record_connected`.
 fn repo_record_connected(repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>, candidate: vmate_blood.core.connect.queue.Candidate) needs { std.sys.Fs } {
-    let sha = vmate_blood.core.hash.sha256_file(candidate.path.clone()) ?? vmate_blood.core.hash.sha256_str(candidate.path.clone())
-    let remote = remote_host_of(candidate.path.clone())
-    let country = vmate_blood.core.country.text(vmate_blood.core.country.parse_or_unknown(candidate.country.clone()))
+    let sha = vmate_blood.core.hash.sha256_file(candidate.path) ?? vmate_blood.core.hash.sha256_str(candidate.path)
+    let remote = remote_host_of(candidate.path)
+    let country = vmate_blood.core.country.text(vmate_blood.core.country.parse_or_unknown(candidate.country))
     let source = vmate_blood.core.db.models.source_text(vmate_blood.core.db.models.CountrySource.Unknown)
     std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, ()>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
         let _ = vmate_blood.core.db.repo.record_success(mut handle, candidate.path.clone(), sha.clone(), remote.clone(), country.clone(), source.clone()) catch { e => {

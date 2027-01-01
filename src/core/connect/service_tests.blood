@@ -224,8 +224,8 @@ struct Seeded {
 
 /// Write the config file and its success row, returning the seeded repo.
 fn seed(dir: str, name: str) -> Seeded needs { std.sys.Fs, std.sys.Random, std.test.Asserts } fails { bsqlite.Error } {
-    std.sys.Fs.make_dir_all(dir.clone()) ?? std.test.fail_msg("seed dir")
-    let path = std.path.join(dir.clone(), name.clone())
+    std.sys.Fs.make_dir_all(dir) ?? std.test.fail_msg("seed dir")
+    let path = std.path.join(dir, name)
     std.sys.Fs.write(path.clone(), std.bytes.of_str("client\nremote example.com 1194\n")) ?? std.test.fail_msg("seed config")
     let repo = vmate_blood.core.db.repo.open_memory()?
     errdefer vmate_blood.core.db.repo.close(move repo)
@@ -238,8 +238,8 @@ fn seed(dir: str, name: str) -> Seeded needs { std.sys.Fs, std.sys.Random, std.t
 /// `local` prints a local failure, `fail` an error keyword, `crash`
 /// connects then exits, anything else connects and stays up.
 fn write_fake_openvpn(dir: str) -> str needs { std.sys.Fs, std.sys.Process, std.test.Asserts } {
-    std.sys.Fs.make_dir_all(dir.clone()) ?? std.test.fail_msg("fake dir")
-    let script = std.path.join(dir.clone(), "openvpn")
+    std.sys.Fs.make_dir_all(dir) ?? std.test.fail_msg("fake dir")
+    let script = std.path.join(dir, "openvpn")
     let body = "#!/bin/sh\ncase \"$$2\" in\n  *local*) echo \"Options error: bad option\"; exit 1 ;;\n  *fail*) echo \"Connection refused\"; exit 1 ;;\n  *crash*) echo \"Initialization Sequence Completed\"; exit 1 ;;\n  *) echo \"Initialization Sequence Completed\"; sleep 30 ;;\nesac\n"
     std.sys.Fs.write(script.clone(), std.bytes.of_str(body)) ?? std.test.fail_msg("fake write")
     let cmd = std.sys.command("chmod")
@@ -293,9 +293,9 @@ fn quit_plan() -> Vec<str> {
 test "loop: repeated handshake failures drop the config" {
     provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         let dir = "/tmp/vmateb-loop-drop"
-        let bin = write_fake_openvpn(dir.clone())
-        let seeded = seed(dir.clone(), "fail_one.ovpn")?
-        let path = std.path.join(dir.clone(), "fail_one.ovpn")
+        let bin = write_fake_openvpn(dir)
+        let seeded = seed(dir, "fail_one.ovpn")?
+        let path = std.path.join(dir, "fail_one.ovpn")
         let log = std.sync.Shared.new_mutex<HostLog>(HostLog { statuses: Vec.new<str>(), notifies: Vec.new<str>(), plan: Vec.new<str>(), polls: 0u64 })
         let mirror = std.sync.Shared.share(log)
         provide { RecordingHost(move mirror) } {
@@ -318,9 +318,9 @@ test "loop: repeated handshake failures drop the config" {
 test "loop: connect-then-crash drops after the budget" {
     provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         let dir = "/tmp/vmateb-loop-crash"
-        let bin = write_fake_openvpn(dir.clone())
-        let seeded = seed(dir.clone(), "crash_one.ovpn")?
-        let path = std.path.join(dir.clone(), "crash_one.ovpn")
+        let bin = write_fake_openvpn(dir)
+        let seeded = seed(dir, "crash_one.ovpn")?
+        let path = std.path.join(dir, "crash_one.ovpn")
         let log = std.sync.Shared.new_mutex<HostLog>(HostLog { statuses: Vec.new<str>(), notifies: Vec.new<str>(), plan: Vec.new<str>(), polls: 0u64 })
         let mirror = std.sync.Shared.share(log)
         provide { RecordingHost(move mirror) } {
@@ -343,9 +343,9 @@ test "loop: connect-then-crash drops after the budget" {
 test "loop: next keeps the row and counts the skip" {
     provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         let dir = "/tmp/vmateb-loop-next"
-        let bin = write_fake_openvpn(dir.clone())
-        let seeded = seed(dir.clone(), "good_one.ovpn")?
-        let path = std.path.join(dir.clone(), "good_one.ovpn")
+        let bin = write_fake_openvpn(dir)
+        let seeded = seed(dir, "good_one.ovpn")?
+        let path = std.path.join(dir, "good_one.ovpn")
         let log = std.sync.Shared.new_mutex<HostLog>(HostLog { statuses: Vec.new<str>(), notifies: Vec.new<str>(), plan: make_plan(), polls: 0u64 })
         let mirror = std.sync.Shared.share(log)
         provide { RecordingHost(move mirror) } {
@@ -370,9 +370,9 @@ test "loop: next keeps the row and counts the skip" {
 test "loop: quit keeps the row" {
     provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         let dir = "/tmp/vmateb-loop-quit"
-        let bin = write_fake_openvpn(dir.clone())
-        let seeded = seed(dir.clone(), "good_two.ovpn")?
-        let path = std.path.join(dir.clone(), "good_two.ovpn")
+        let bin = write_fake_openvpn(dir)
+        let seeded = seed(dir, "good_two.ovpn")?
+        let path = std.path.join(dir, "good_two.ovpn")
         let log = std.sync.Shared.new_mutex<HostLog>(HostLog { statuses: Vec.new<str>(), notifies: Vec.new<str>(), plan: quit_plan(), polls: 0u64 })
         let mirror = std.sync.Shared.share(log)
         provide { RecordingHost(move mirror) } {
@@ -394,9 +394,9 @@ test "loop: quit keeps the row" {
 test "loop: a spawn failure aborts without dropping" {
     provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         let dir = "/tmp/vmateb-loop-spawn"
-        let seeded = seed(dir.clone(), "good_three.ovpn")?
-        let path = std.path.join(dir.clone(), "good_three.ovpn")
-        let bin = std.path.join(dir.clone(), "missing-openvpn")
+        let seeded = seed(dir, "good_three.ovpn")?
+        let path = std.path.join(dir, "good_three.ovpn")
+        let bin = std.path.join(dir, "missing-openvpn")
         let log = std.sync.Shared.new_mutex<HostLog>(HostLog { statuses: Vec.new<str>(), notifies: Vec.new<str>(), plan: Vec.new<str>(), polls: 0u64 })
         let mirror = std.sync.Shared.share(log)
         provide { RecordingHost(move mirror) } {
@@ -418,9 +418,9 @@ test "loop: a spawn failure aborts without dropping" {
 test "loop: a local failure aborts and preserves history" {
     provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.ProcSys, std.sys.Clock.Live, std.tasks.PoolTasks, std.sys.Random.Fixed, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live } {
         let dir = "/tmp/vmateb-loop-local"
-        let bin = write_fake_openvpn(dir.clone())
-        let seeded = seed(dir.clone(), "local_one.ovpn")?
-        let path = std.path.join(dir.clone(), "local_one.ovpn")
+        let bin = write_fake_openvpn(dir)
+        let seeded = seed(dir, "local_one.ovpn")?
+        let path = std.path.join(dir, "local_one.ovpn")
         let log = std.sync.Shared.new_mutex<HostLog>(HostLog { statuses: Vec.new<str>(), notifies: Vec.new<str>(), plan: Vec.new<str>(), polls: 0u64 })
         let mirror = std.sync.Shared.share(log)
         provide { RecordingHost(move mirror) } {

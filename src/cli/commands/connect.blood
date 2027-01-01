@@ -13,21 +13,21 @@ namespace vmate_blood.cli.commands.connect
 /// copy prints the text, and no user command ever arrives.
 pub layer ConsoleHost(verbose: bool): vmate_blood.core.connect.host.ConnectHost needs { std.sys.Stdio } {
     fn status(status: vmate_blood.core.connect.state.ConnectionStatus) {
-        vmate_blood.cli.print.errline(status.message.clone())
+        vmate_blood.cli.print.errline(status.message)
     }
 
     fn notify(message: str) {
-        vmate_blood.cli.print.errline(message.clone())
+        vmate_blood.cli.print.errline(message)
     }
 
     fn log(line: str) {
         if verbose {
-            vmate_blood.cli.print.errline(line.clone())
+            vmate_blood.cli.print.errline(line)
         }
     }
 
     fn copy(text: str) {
-        vmate_blood.cli.print.errline(text.clone())
+        vmate_blood.cli.print.errline(text)
     }
 
     fn poll_command() -> Option<vmate_blood.core.connect.host.UserCommand> {
@@ -38,6 +38,7 @@ pub layer ConsoleHost(verbose: bool): vmate_blood.core.connect.host.ConnectHost 
 }
 
 /// Effective connect tunables in scheduler units (nanoseconds + seconds).
+@derive(Copy)
 pub struct ResolvedConnect {
     connect_timeout_ns: u64
     cooldown_secs: u64
@@ -60,14 +61,14 @@ pub fn resolve_connect(
 
 /// Persist the explicitly-passed connect defaults to `path`.
 pub fn persist_connect_defaults(args: vmate_blood.cli.args.ConnectArgs, path: str) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let us = vmate_blood.core.settings.load_from(path.clone())
+    let us = vmate_blood.core.settings.load_from(path)
     vmate_blood.core.settings.persist_connect(mut us, vmate_blood.core.settings.ConnectDefaults {
         connect_timeout_secs: args.connect_timeout_secs
         cooldown_secs: args.cooldown_secs
         retry_count: args.retry_count
         stability_grace_secs: args.stability_grace_secs
     })
-    vmate_blood.core.settings.save_to(us, path.clone()) catch { _ => { return .Err("cannot save connect defaults") } }
+    vmate_blood.core.settings.save_to(us, path) catch { _ => { return .Err("cannot save connect defaults") } }
     vmate_blood.cli.print.out("Saved connect defaults to $path\n")
     .Ok(())
 }
@@ -118,7 +119,7 @@ const CARRIED_KEYS: [str; 16] = [
 fn reexecute_under_sudo() -> Result<(), str> needs { std.sys.Env, std.sys.ProcSys } {
     let pairs = Vec.new<(str, str)>()
     for key in CARRIED_KEYS {
-        match std.sys.Env.var_non_empty(key.clone()) {
+        match std.sys.Env.var_non_empty(key) {
             .Some(value) => { pairs.push((key.clone(), value.clone())) }
             .None => {}
         }
@@ -152,12 +153,12 @@ pub fn build_queue(
     args: vmate_blood.cli.args.ConnectArgs,
     cooldown_secs: u64,
     mut repo: vmate_blood.core.db.repo.Repo,
-) -> Result<vmate_blood.core.connect.queue.ConnectQueue, str> needs { std.sys.Env, std.sys.Dns, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, http.Client } {
+) -> Result<vmate_blood.core.connect.queue.ConnectQueue, str> needs { std.sys.Env, std.sys.Dns, std.sys.Fs, std.sys.Random, std.sys.Stdio, http.Client } {
     let candidates = Vec.new<vmate_blood.core.connect.queue.Candidate>()
     match args.config {
         .Some(raw) => {
-            let path = vmate_blood.core.paths.expand(raw.clone()) ?? raw.clone()
-            let locator = vmate_blood.core.geo.new_locator(settings.ipinfo_token.clone())
+            let path = vmate_blood.core.paths.expand(raw) ?? raw.clone()
+            let locator = vmate_blood.core.geo.new_locator(settings.ipinfo_token)
             let lookup = vmate_blood.core.geo.country_for_config(mut locator, mut repo, path.clone()) catch { e => { return .Err("$e") } }
             let country = vmate_blood.core.country.text(lookup.country)
             if country == "UNKNOWN" {
@@ -210,7 +211,6 @@ pub fn run_session(
     std.sys.Signals,
     std.sys.Stdio,
     std.tasks.Tasks,
-    vmate_blood.core.connect.host.ConnectHost,
     vmate_blood.core.system.killer.ProcessKiller,
     vmate_blood.core.system.killer.ProcessRegistry,
     terminal.HostSys,
@@ -227,7 +227,7 @@ pub fn run_session(
         let filter_text = vmate_blood.core.filter.display(settings.filter)
         let (state, host, scr, rt) = vmate_blood.cli.ui.connect.open_state(filter_text, verbose > 0u64)
         let session_outcome = provide { vmate_blood.cli.ui.connect.ConnectTui(state, host, scr, rt) } {
-            vmate_blood.core.connect.service.run(move queue, options, cell, settings.openvpn_bin.clone(), token, watcher)
+            vmate_blood.core.connect.service.run(move queue, options, cell, settings.openvpn_bin, token, watcher)
         }
         std.sync.Shared.release_mutex_with(move state) { move st => { let _ = st } }
         std.sync.Shared.release_mutex_with(move host) { move ho => {
@@ -241,7 +241,7 @@ pub fn run_session(
         session_outcome
     } else {
         provide { ConsoleHost(verbose > 0u64) } {
-            vmate_blood.core.connect.service.run(move queue, options, cell, settings.openvpn_bin.clone(), token, watcher)
+            vmate_blood.core.connect.service.run(move queue, options, cell, settings.openvpn_bin, token, watcher)
         }
     }
     std.tasks.CancelSource.close(move source)
@@ -268,7 +268,6 @@ pub fn run(
     std.tasks.Tasks,
     terminal.HostSys,
     http.Client,
-    vmate_blood.core.connect.host.ConnectHost,
     vmate_blood.core.system.killer.ProcessKiller,
     vmate_blood.core.system.killer.ProcessRegistry,
 } {
@@ -283,7 +282,7 @@ pub fn run(
     }
     let us = vmate_blood.core.settings.load()
     let resolved = resolve_connect(us, args)
-    let repo = match vmate_blood.cli.db.open_db(settings.db_path.clone()) {
+    let repo = match vmate_blood.cli.db.open_db(settings.db_path) {
         .Ok(found) => found
         .Err(message) => { return .Err(message) }
     }

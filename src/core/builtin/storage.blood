@@ -8,7 +8,7 @@ namespace vmate_blood.core.builtin.storage
 
 /// Materialize `cfg` into `dir`, returning the written path.
 pub fn materialize(cfg: vmate_blood.core.builtin.BuiltinConfig, dir: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { StoreError } {
-    let hp = match vmate_blood.core.builtin.host_port(cfg.clone()) {
+    let hp = match vmate_blood.core.builtin.host_port(cfg) {
         .Some(p) => p
         .None => fail .BadRemote { remote: cfg.remote.clone() }
     }

@@ -40,7 +40,7 @@ const CARRIED_ENV: [str; 16] = [
 const ELEVATED_MARKER: str = "VMATE_ELEVATED"
 
 /// Why privileges could not be obtained for an operation.
-@derive(Eq)
+@derive(Copy, Eq)
 pub enum RootError {
     /// The process was elevated with sudo but is still not root.
     StillUnprivileged

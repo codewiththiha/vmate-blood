@@ -87,8 +87,8 @@ fn persisted(workers: Option<u64>, limit: Option<u64>, timeout: Option<u64>) -> 
 
 /// Seed one config file in the fixture directory.
 fn seed(dir: str, name: str) needs { std.sys.Fs, std.test.Asserts } {
-    std.sys.Fs.make_dir_all(dir.clone()) ?? std.test.fail_msg("seed dir")
-    let path = std.path.join(dir.clone(), name.clone())
+    std.sys.Fs.make_dir_all(dir) ?? std.test.fail_msg("seed dir")
+    let path = std.path.join(dir, name)
     std.sys.Fs.write(path, std.bytes.of_str("client\nremote example.com 1194\n")) ?? std.test.fail_msg("seed config")
 }
 
@@ -134,12 +134,12 @@ test "persist: writes the explicit flags and prints confirmation" {
             export: .None
             no_save: false
         }
-        let outcome = persist_defaults(args, path.clone())
+        let outcome = persist_defaults(args, path)
         match outcome {
             .Ok(()) => {}
             .Err(message) => { std.test.fail_msg("persist failed: $message") }
         }
-        let loaded = vmate_blood.core.settings.load_from(path.clone())
+        let loaded = vmate_blood.core.settings.load_from(path)
         assert loaded.max_workers == .Some(3u64)
         assert loaded.limit == .None
         assert loaded.scan_timeout_secs == .Some(20u64)
@@ -151,15 +151,15 @@ test "materialize: one file per remote and idempotent" {
     provide { std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess } {
         let dir = "/home/tester/builtins/vpn-gate/udp"
         let expected = vmate_blood.core.builtin.enumerate(vmate_blood.core.builtin.Provider.VpnGate, vmate_blood.core.builtin.Proto.Udp).len()
-        let first = materialize_into(vmate_blood.core.builtin.Provider.VpnGate, vmate_blood.core.builtin.Proto.Udp, dir.clone())
+        let first = materialize_into(vmate_blood.core.builtin.Provider.VpnGate, vmate_blood.core.builtin.Proto.Udp, dir)
         match first {
             .Ok(count) => { assert count == expected }
             .Err(message) => { std.test.fail_msg("materialize failed: $message") }
         }
-        let known = std.path.join(dir.clone(), "public-vpn-38.opengw.net-1195.ovpn")
+        let known = std.path.join(dir, "public-vpn-38.opengw.net-1195.ovpn")
         let present = std.sys.Fs.exists(known) ?? false
         assert present
-        let second = materialize_into(vmate_blood.core.builtin.Provider.VpnGate, vmate_blood.core.builtin.Proto.Udp, dir.clone())
+        let second = materialize_into(vmate_blood.core.builtin.Provider.VpnGate, vmate_blood.core.builtin.Proto.Udp, dir)
         match second {
             .Ok(count) => { assert count == expected }
             .Err(message) => { std.test.fail_msg("rematerialize failed: $message") }

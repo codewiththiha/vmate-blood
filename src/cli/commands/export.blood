@@ -13,7 +13,7 @@ pub fn pairs_from(
 ) -> Vec<(str, str)> {
     let pairs = Vec.new<(str, str)>()
     for config in configs {
-        if vmate_blood.core.filter.matches(filter, config.country.clone()) {
+        if vmate_blood.core.filter.matches(filter, config.country) {
             pairs.push((config.path.clone(), config.country.clone()))
         }
     }
@@ -41,11 +41,11 @@ pub fn export_from_repo(
 
 /// Run the export command and print its one-line summary.
 pub fn run(settings: vmate_blood.cli.settings.Settings, args: vmate_blood.cli.args.ExportArgs) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } {
-    let repo = match vmate_blood.cli.db.open_db(settings.db_path.clone()) {
+    let repo = match vmate_blood.cli.db.open_db(settings.db_path) {
         .Ok(found) => found
         .Err(message) => { return .Err(message) }
     }
-    let dest = match try vmate_blood.core.paths.expand(args.out.clone()) {
+    let dest = match try vmate_blood.core.paths.expand(args.out) {
         .Ok(expanded) => expanded
         .Err(_) => args.out.clone()
     }

@@ -57,7 +57,7 @@ test "builtin: materialize writes generated file once" {
             proto: Proto.Udp
         }
         let dir = "/tmp/builtin-materialize"
-        let path = vmate_blood.core.builtin.storage.materialize(cfg.clone(), dir) ?? ""
+        let path = vmate_blood.core.builtin.storage.materialize(cfg, dir) ?? ""
         assert path.ends_with("/example.net-1194.ovpn")
         let content = std.sys.Fs.read_text(path.clone()) ?? ""
         assert content == build_config(cfg)
@@ -71,7 +71,7 @@ test "builtin: remotes are sorted unique and parseable" {
         if count > 0u64 {
             assert previous < remote
         }
-        assert remote_host_port(remote.clone()).is_some()
+        assert remote_host_port(remote).is_some()
         previous = remote.clone()
         count = count + 1u64
     }
@@ -158,13 +158,13 @@ test "builtin: storage reuses matching read-only config" {
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = std.r#test.TempDir.path(temp)
         let cfg = storage_test_config()
-        let path = vmate_blood.core.builtin.storage.materialize(cfg.clone(), root.clone())?
+        let path = vmate_blood.core.builtin.storage.materialize(cfg, root.clone())?
         let chmod_args = Vec.new<str>()
         chmod_args.push("444")
         chmod_args.push(path.clone())
         assert storage_command_ok("chmod", chmod_args)
         let before = std.sys.Fs.stat(path.clone())?
-        let again = vmate_blood.core.builtin.storage.materialize(cfg.clone(), root.clone())?
+        let again = vmate_blood.core.builtin.storage.materialize(cfg, root.clone())?
         assert again == path
         let after = std.sys.Fs.stat(path.clone())?
         assert before.inode == after.inode
@@ -182,14 +182,14 @@ test "builtin: storage atomically replaces stale read-only config" {
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = std.r#test.TempDir.path(temp)
         let cfg = storage_test_config()
-        let path = vmate_blood.core.builtin.storage.materialize(cfg.clone(), root.clone())?
+        let path = vmate_blood.core.builtin.storage.materialize(cfg, root.clone())?
         std.sys.Fs.write(path.clone(), std.bytes.of_str("old generated config")) ?? std.test.fail_msg("seed stale")
         let chmod_args = Vec.new<str>()
         chmod_args.push("444")
         chmod_args.push(path.clone())
         assert storage_command_ok("chmod", chmod_args)
         let before = std.sys.Fs.stat(path.clone())?
-        let replaced = vmate_blood.core.builtin.storage.materialize(cfg.clone(), root.clone())?
+        let replaced = vmate_blood.core.builtin.storage.materialize(cfg, root.clone())?
         assert replaced == path
         let after = std.sys.Fs.stat(path.clone())?
         assert before.inode != after.inode || before.inode_hi != after.inode_hi || before.dev != after.dev
@@ -204,7 +204,7 @@ test "builtin: storage refuses generated-file symlink" {
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = std.r#test.TempDir.path(temp)
         let cfg = storage_test_config()
-        let path = vmate_blood.core.builtin.storage.materialize(cfg.clone(), root.clone())?
+        let path = vmate_blood.core.builtin.storage.materialize(cfg, root.clone())?
         let target = std.path.join(root.clone(), "do-not-change")
         std.sys.Fs.write(target.clone(), std.bytes.of_str("original")) ?? std.test.fail_msg("seed target")
         std.sys.Fs.remove(path.clone()) ?? std.test.fail_msg("remove generated")
@@ -213,7 +213,7 @@ test "builtin: storage refuses generated-file symlink" {
         link_args.push(target.clone())
         link_args.push(path.clone())
         assert storage_command_ok("ln", link_args)
-        let outcome = try vmate_blood.core.builtin.storage.materialize(cfg.clone(), root.clone())
+        let outcome = try vmate_blood.core.builtin.storage.materialize(cfg, root.clone())
         match outcome {
             .Ok(_) => { std.test.fail_msg("symlink accepted") }
             .Err(e) => {

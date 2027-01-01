@@ -119,12 +119,12 @@ test "persist: writes explicit connect flags" {
             stability_grace_secs: .None
             no_interactive: false
         }
-        let outcome = persist_connect_defaults(args, path.clone())
+        let outcome = persist_connect_defaults(args, path)
         match outcome {
             .Ok(()) => {}
             .Err(message) => { std.test.fail_msg("persist failed: $message") }
         }
-        let loaded = vmate_blood.core.settings.load_from(path.clone())
+        let loaded = vmate_blood.core.settings.load_from(path)
         assert loaded.connect_timeout_secs == .Some(40u64)
         assert loaded.retry_count == .Some(4u32)
         assert loaded.cooldown_secs == .None
@@ -133,7 +133,7 @@ test "persist: writes explicit connect flags" {
 }
 
 /// Seed a memory repo holding one successful JP config.
-fn seeded_repo() -> vmate_blood.core.db.repo.Repo needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.test.Asserts } fails { bsqlite.Error } {
+fn seeded_repo() -> vmate_blood.core.db.repo.Repo needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { bsqlite.Error } {
     let repo = vmate_blood.core.db.repo.open("/tmp/vmateb-conn-queue.db")?
     errdefer vmate_blood.core.db.repo.close(move repo)
     let _ = vmate_blood.core.db.repo.record_success(mut repo, "/tmp/vmateb-conn/jp_one.ovpn", "h1", .None, "JP", "filename")?

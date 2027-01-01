@@ -25,7 +25,7 @@ test "carried environment has no duplicate keys" {
         let seen = Vec.new<str>()
         let duplicate = false
         for assignment in assignments {
-            let key = key_of(assignment.clone())
+            let key = key_of(assignment)
             if seen.contains(key.clone()) {
                 duplicate = true
             }

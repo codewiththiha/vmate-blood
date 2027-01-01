@@ -40,7 +40,7 @@ fn ascii_lower(s: str) -> str {
 
 /// Whether `entry` matches the (already lowercased, non-empty) needle.
 fn matches(entry: vmate_blood.core.db.models.StoredConfig, needle: str) -> bool {
-    std.text.contains(ascii_lower(entry.path.clone()), needle) || std.text.contains(ascii_lower(entry.country.clone()), needle)
+    std.text.contains(ascii_lower(entry.path), needle) || std.text.contains(ascii_lower(entry.country), needle)
 }
 
 /// Rebuild `visible` from the filter and reset the selection to the first row.
@@ -53,7 +53,7 @@ fn rebuild(mut m: RecentModel) {
             index = index + 1u64
         }
     } else {
-        let needle = ascii_lower(m.filter.clone())
+        let needle = ascii_lower(m.filter)
         let index = 0u64
         while index < m.entries.len() {
             match m.entries.get_cloned(index) {
@@ -144,7 +144,7 @@ priv fn selected_path(m: RecentModel) -> Option<str> {
 fn copy_selected(mut m: RecentModel) needs { std.sys.Fs, std.sys.Stdio } {
     match path_at(m, m.selected) {
         .Some(path) => {
-            match vmate_blood.cli.print.copy_text(path.clone()) {
+            match vmate_blood.cli.print.copy_text(path) {
                 .Ok(method) => {
                     m.status = "Copied: $path ($method)"
                     m.status_ok = true
@@ -292,7 +292,7 @@ pub fn on_msg(mut m: RecentModel, move msg: u8) -> tui.Action {
 
 /// The path text for a row: built-in display name, else the raw path.
 fn display_path(entry: vmate_blood.core.db.models.StoredConfig) -> str needs { std.sys.Env } {
-    match vmate_blood.core.builtin.display_name(entry.path.clone()) {
+    match vmate_blood.core.builtin.display_name(entry.path) {
         .Some(name) => name
         .None => entry.path.clone()
     }
@@ -313,9 +313,9 @@ fn paint_row(mut v: tui.View<u8>, entry: vmate_blood.core.db.models.StoredConfig
     let gray = tui.Style { foreground: ui.tokens.PackedColor.ansi(8u8), bold: selected }
     let plain = tui.Style { bold: selected }
     let gutter = if selected { "> " } else { "  " }
-    let country = country_text(entry.country.clone())
+    let country = country_text(entry.country)
     let path = display_path(entry)
-    let last = vmate_blood.cli.commands.recent.last_success_text(entry.last_success_at.clone())
+    let last = vmate_blood.cli.commands.recent.last_success_text(entry.last_success_at)
     let count = vmate_blood.cli.print.i64_text(entry.success_count)
     if selected {
         v.row(background: ui.tokens.PackedColor.ansi(8u8)) { v =>

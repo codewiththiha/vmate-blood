@@ -21,6 +21,7 @@ pub struct UserSettings {
 }
 
 /// Explicitly-passed scan default values (only given flags set).
+@derive(Copy)
 pub struct ScanDefaults {
     max_workers: Option<u64> = .None
     limit: Option<u64> = .None
@@ -28,6 +29,7 @@ pub struct ScanDefaults {
 }
 
 /// Explicitly-passed connect default values.
+@derive(Copy)
 pub struct ConnectDefaults {
     connect_timeout_secs: Option<u64> = .None
     cooldown_secs: Option<u64> = .None
@@ -82,7 +84,7 @@ pub fn save_to(s: UserSettings, path: str) -> () needs { std.sys.Fs, std.sys.Env
     let raw = std.json.format_pretty(std.json.encode(s.clone()))?
     std.sys.Fs.write_atomic(path, std.bytes.of_str(raw))?
     // Keep an elevated `--save-defaults` from leaving a root-owned file behind.
-    vmate_blood.core.system.root.repair_ownership(path.clone())
+    vmate_blood.core.system.root.repair_ownership(path)
     vmate_blood.core.system.root.repair_ownership(parent.clone())
 }
 

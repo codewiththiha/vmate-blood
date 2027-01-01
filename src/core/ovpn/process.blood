@@ -48,7 +48,7 @@ fn walk_dir(dir: str, mut out: Vec<str>) needs { std.sys.Fs } {
         return
     } }
     for entry in entries {
-        let full = std.path.join(dir, entry.name.clone())
+        let full = std.path.join(dir, entry.name)
         match entry.kind {
             .Dir => { walk_dir(full, mut out) }
             .File => {
@@ -218,7 +218,7 @@ pub fn spawn_error_text(e: SpawnError) -> str {
 /// is a setup problem the user must see, not a silent no-op.
 pub fn spawn_openvpn(bin: str, args: Vec<str>) -> Result<OpenVpnHandle, SpawnError>
     needs { std.sys.Process } {
-    let cmd = std.sys.command(bin.clone())
+    let cmd = std.sys.command(bin)
     for arg in args {
         cmd.args.push(arg.clone())
     }
@@ -286,7 +286,7 @@ pub fn read_lines(mut handle: OpenVpnHandle, timeout_ns: u64) -> Vec<str> {
 }
 
 /// Whether the process has already stopped.
-pub fn ensure_stopped(mut handle: OpenVpnHandle) -> bool needs { std.sys.Process } {
+pub fn ensure_stopped(mut handle: OpenVpnHandle) -> bool {
     let outcome = std.sys.IoChild.try_wait(mut handle.child) catch { e => {
         let _e = e
         return true
@@ -354,7 +354,7 @@ pub fn monitor_test(
     mut handle: OpenVpnHandle,
     timeout_ns: u64,
     cancel: std.tasks.CancelToken,
-) -> MonitorOutcome needs { std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+) -> MonitorOutcome needs { std.sys.Clock, std.tasks.Tasks } {
     let deadline = std.sys.Clock.now() + timeout_ns
     loop {
         if std.tasks.CancelToken.is_cancelled(cancel) {
@@ -420,11 +420,11 @@ pub fn test_openvpn_config(
         vmate_blood.core.system.killer.ProcessKiller,
         vmate_blood.core.system.killer.ProcessRegistry,
     } {
-    vmate_blood.core.ovpn.policy.validate(config_path.clone(), true) catch { e => {
+    vmate_blood.core.ovpn.policy.validate(config_path, true) catch { e => {
         return .Err(.Invalid { message: vmate_blood.core.ovpn.policy.error_text(e) })
     } }
-    let args = test_args(config_path.clone())
-    let spawned = spawn_openvpn(bin.clone(), args)
+    let args = test_args(config_path)
+    let spawned = spawn_openvpn(bin, args)
     let handle = match spawned {
         .Ok(child) => child
         .Err(e) => { return .Err(.Spawn { message: spawn_error_text(e) }) }

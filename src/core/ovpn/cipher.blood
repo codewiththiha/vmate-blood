@@ -13,7 +13,7 @@ pub const NEW_CIPHER: str = "data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1
 pub const MODIFIED_MARKER: str = "#MODIFIED"
 
 /// Outcome of a cipher modification pass.
-@derive(Eq)
+@derive(Copy, Eq)
 pub enum ModifyOutcome {
     /// The cipher line was replaced and the file written.
     Modified

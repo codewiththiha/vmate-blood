@@ -49,15 +49,15 @@ test "doctor: checks list fifteen rows in the original order" {
         assert rows.len() == 15u64
         let first = rows.get_cloned(0u64) ?? Vec.new<str>()
         assert (first.get_cloned(0u64) ?? "") == "OpenVPN binary (openvpn)"
-        assert status_of(rows.clone(), "WAL mode") == "ok"
-        assert status_of(rows.clone(), "DB success count") == "0"
-        assert status_of(rows.clone(), "DB failed count") == "0"
-        assert status_of(rows.clone(), "Home") == "/tmp/home"
-        assert status_of(rows.clone(), "Config dir") == "/tmp/home/.config/vmate-cli"
-        assert status_of(rows.clone(), "Clipboard") == "OSC 52 fallback"
-        assert status_of(rows.clone(), "ipinfo token") == "default (free key)"
-        assert status_of(rows.clone(), "killall -9 openvpn") == "disabled (per-process cleanup)"
-        assert status_of(rows.clone(), "Root") == "no"
+        assert status_of(rows, "WAL mode") == "ok"
+        assert status_of(rows, "DB success count") == "0"
+        assert status_of(rows, "DB failed count") == "0"
+        assert status_of(rows, "Home") == "/tmp/home"
+        assert status_of(rows, "Config dir") == "/tmp/home/.config/vmate-cli"
+        assert status_of(rows, "Clipboard") == "OSC 52 fallback"
+        assert status_of(rows, "ipinfo token") == "default (free key)"
+        assert status_of(rows, "killall -9 openvpn") == "disabled (per-process cleanup)"
+        assert status_of(rows, "Root") == "no"
     }
 }
 

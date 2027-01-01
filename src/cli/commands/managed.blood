@@ -37,7 +37,7 @@ fn is_hex_digit(b: u8) -> bool {
 /// Whether the `--active` listing `output` contains a line for `uuid` (trimmed).
 pub fn lists_profile(output: str, uuid: str) -> bool {
     for line in output.split("\n") {
-        if std.text.trim(line.clone()) == uuid {
+        if std.text.trim(line) == uuid {
             return true
         }
     }
@@ -74,7 +74,7 @@ fn nonzero_text(output: std.sys.Output) -> str {
     if output.timed_out {
         "nmcli exceeded its deadline"
     } else {
-        "NetworkManager: ${std.text.trim(output.stderr.clone())}".clone()
+        "NetworkManager: ${std.text.trim(output.stderr)}".clone()
     }
 }
 
@@ -215,12 +215,12 @@ fn session(uuid: str, watcher: Option<std.sys.SignalWatcher>) -> Result<(), str>
 
 /// `vmate-cli managed <uuid>`: refuse off Linux, validate, then run the
 /// owned session with confirmed teardown.
-pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Fs, terminal.HostSys, vmate_blood.core.connect.host.ConnectHost } {
+pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { std.os.ExitCleanup, std.os.Libc, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.sys.Fs, terminal.HostSys } {
     match std.os.target() {
         .Linux => {}
         _ => { return .Err("managed requires Linux NetworkManager; raw connect remains available") }
     }
-    if !validate_uuid(args.uuid.clone()) {
+    if !validate_uuid(args.uuid) {
         return .Err("provide a VPN UUID from `nmcli -f NAME,UUID,TYPE connection show`")
     }
     let kind_args = Vec.new<str>()
@@ -235,10 +235,10 @@ pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { st
         .Err(message) => { return .Err(message.clone()) }
         .Ok(found) => found
     }
-    if std.text.trim(kind_text.clone()) != "vpn" {
+    if std.text.trim(kind_text) != "vpn" {
         return .Err("managed accepts only an existing NetworkManager VPN profile")
     }
-    let already = is_active(args.uuid.clone())
+    let already = is_active(args.uuid)
     match already {
         .Err(message) => { return .Err(message.clone()) }
         .Ok(true) => { return .Err("profile is already active; refusing to take ownership of another session") }
@@ -251,23 +251,23 @@ pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { st
                 .Ok(opened) => .Some(opened)
                 .Err(_) => .None
             }
-            let result = session(args.uuid.clone(), watcher)
+            let result = session(args.uuid, watcher)
             match watcher {
-                .Some(w) => { let _ = try std.sys.Signals.close(move w) }
+                .Some(w) => { std.sys.Signals.close(move w) ?? () }
                 .None => {}
             }
-            let torn_down = run_nm(down_args(args.uuid.clone()))
+            let torn_down = run_nm(down_args(args.uuid))
             let closed = match torn_down {
                 .Ok(_) => true
                 .Err(_) => {
-                    match is_active(args.uuid.clone()) {
+                    match is_active(args.uuid) {
                         .Ok(false) => true
                         _ => false
                     }
                 }
             }
             if !closed {
-                lease_down(args.uuid.clone())
+                lease_down(args.uuid)
             }
             vmate_blood.core.connect.host.ConnectHost.finish()
             match result {
@@ -297,23 +297,23 @@ pub fn run(args: vmate_blood.cli.args.ManagedArgs) -> Result<(), str> needs { st
                 .Ok(opened) => .Some(opened)
                 .Err(_) => .None
             }
-            let result = session(args.uuid.clone(), watcher)
+            let result = session(args.uuid, watcher)
             match watcher {
-                .Some(w) => { let _ = try std.sys.Signals.close(move w) }
+                .Some(w) => { std.sys.Signals.close(move w) ?? () }
                 .None => {}
             }
-            let torn_down = run_nm(down_args(args.uuid.clone()))
+            let torn_down = run_nm(down_args(args.uuid))
             let closed = match torn_down {
                 .Ok(_) => true
                 .Err(_) => {
-                    match is_active(args.uuid.clone()) {
+                    match is_active(args.uuid) {
                         .Ok(false) => true
                         _ => false
                     }
                 }
             }
             if !closed {
-                lease_down(args.uuid.clone())
+                lease_down(args.uuid)
             }
             vmate_blood.core.connect.host.ConnectHost.finish()
             match result {

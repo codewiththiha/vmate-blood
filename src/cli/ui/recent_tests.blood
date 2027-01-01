@@ -73,7 +73,7 @@ test "recent model: initial state shows all, first selected" {
     let m = fixture()
     assert m.visible.len() == 3u64
     assert m.selected == 0u64
-    assert title_text(m.filter.clone(), m.filter_input, m.visible.len()) == " Recent Configs - 3 entries"
+    assert title_text(m.filter, m.filter_input, m.visible.len()) == " Recent Configs - 3 entries"
     assert selected_path(clone_model(m)) == .Some("/configs/tokyo.ovpn")
 }
 
@@ -120,15 +120,15 @@ test "recent filter: typing narrows, enter keeps, escape clears" {
         assert action_text(on_event(mut m, key(112u32, 0u8), [])) == "redraw"
         assert m.filter == "jp"
         assert m.visible.len() == 2u64
-        assert title_text(m.filter.clone(), m.filter_input, m.visible.len()) == " Recent Configs - filter: jp_"
+        assert title_text(m.filter, m.filter_input, m.visible.len()) == " Recent Configs - filter: jp_"
         assert action_text(on_event(mut m, key(terminal.KEY_ENTER, 0u8), [])) == "redraw"
         assert !m.filter_input
-        assert title_text(m.filter.clone(), m.filter_input, m.visible.len()) == " Recent Configs - filter: jp"
+        assert title_text(m.filter, m.filter_input, m.visible.len()) == " Recent Configs - filter: jp"
         assert action_text(on_event(mut m, key(47u32, 0u8), [])) == "redraw"
         assert action_text(on_event(mut m, key(terminal.KEY_ESCAPE, 0u8), [])) == "redraw"
         assert m.filter == ""
         assert m.visible.len() == 3u64
-        assert title_text(m.filter.clone(), m.filter_input, m.visible.len()) == " Recent Configs - 3 entries"
+        assert title_text(m.filter, m.filter_input, m.visible.len()) == " Recent Configs - 3 entries"
     }
 }
 

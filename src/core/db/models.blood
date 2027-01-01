@@ -6,7 +6,7 @@
 namespace vmate_blood.core.db.models
 
 /// The current connectivity status of a stored config.
-@derive(Eq)
+@derive(Copy, Eq)
 pub enum ConfigStatus {
     /// Never connected (`unknown` in the database).
     Unknown
@@ -37,7 +37,7 @@ pub fn status_from_db(s: str) -> ConfigStatus {
 }
 
 /// How a config's country was determined.
-@derive(Eq)
+@derive(Copy, Eq)
 pub enum CountrySource {
     /// Origin could not be determined.
     Unknown

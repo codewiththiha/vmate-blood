@@ -8,6 +8,7 @@
 namespace vmate_blood.core.scan.service
 
 /// The running counts of a scan.
+@derive(Copy)
 struct Counts {
     /// Configs whose probe finished.
     tested: u64
@@ -86,7 +87,6 @@ priv fn scan(
 ) -> Result<vmate_blood.core.scan.report.ScanReport, str>
     needs {
         std.os.Libc,
-        std.sys.Clock,
         std.sys.Dns,
         std.sys.Env,
         std.sys.Fs,
@@ -116,7 +116,6 @@ pub fn scan_prepared(
 ) -> Result<vmate_blood.core.scan.report.ScanReport, str>
     needs {
         std.os.Libc,
-        std.sys.Clock,
         std.sys.Dns,
         std.sys.Fs,
         http.Client,
@@ -180,18 +179,16 @@ fn run_config(
     builtin: str,
     cancel: std.tasks.CancelToken,
 ) -> u64 needs {
-    std.sys.Clock,
     std.sys.Dns,
     std.sys.Fs,
     http.Client,
-    std.tasks.Tasks,
     vmate_blood.core.ovpn.process.VpnTester,
     vmate_blood.core.scan.report.ScanProgress,
 } {
     if is_stopped(cell) {
         return 0u64
     }
-    let outcome = vmate_blood.core.ovpn.process.VpnTester.probe(path.clone(), timeout_ns, cancel)
+    let outcome = vmate_blood.core.ovpn.process.VpnTester.probe(path, timeout_ns, cancel)
     match outcome {
         .Err(e) => {
             record_fatal(cell, vmate_blood.core.ovpn.process.test_error_text(e))
@@ -200,9 +197,9 @@ fn run_config(
         .Ok(false) => {
             count_tested(cell)
             vmate_blood.core.scan.report.ScanProgress.tested()
-            vmate_blood.core.scan.report.ScanProgress.failed(path.clone())
+            vmate_blood.core.scan.report.ScanProgress.failed(path)
             if !no_save {
-                record_failure(repo, path.clone())
+                record_failure(repo, path)
             }
             1u64
         }
@@ -211,14 +208,14 @@ fn run_config(
             count_ok(cell)
             vmate_blood.core.scan.report.ScanProgress.tested()
             vmate_blood.core.scan.report.ScanProgress.ok()
-            let lookup = lookup_country(repo, cell, path.clone(), builtin.clone())
-            let country = vmate_blood.core.country.text(lookup.country.clone())
+            let lookup = lookup_country(repo, cell, path, builtin)
+            let country = vmate_blood.core.country.text(lookup.country)
             if !no_save {
-                let source = vmate_blood.core.db.models.source_text(lookup.source.clone())
-                record_success(repo, path.clone(), country.clone(), source)
+                let source = vmate_blood.core.db.models.source_text(lookup.source)
+                record_success(repo, path, country.clone(), source)
             }
-            vmate_blood.core.scan.report.ScanProgress.success(path.clone(), country.clone())
-            let hit = add_match(cell, path.clone(), lookup.country.clone(), limit)
+            vmate_blood.core.scan.report.ScanProgress.success(path, country.clone())
+            let hit = add_match(cell, path, lookup.country, limit)
             if hit {
                 vmate_blood.core.scan.report.ScanProgress.matched()
                 if match_count(cell) >= limit {
@@ -243,16 +240,16 @@ fn prepare_paths(options: vmate_blood.core.scan.report.ScanOptions) -> Result<Ve
     } }
     let paths = vmate_blood.core.ovpn.process.discover_configs(dir)
     for path in paths.view_of() {
-        vmate_blood.core.ovpn.policy.validate(path.clone(), true) catch { e => {
+        vmate_blood.core.ovpn.policy.validate(path, true) catch { e => {
             return .Err(vmate_blood.core.ovpn.policy.error_text(e))
         } }
     }
     if options.modify {
         for path in paths.view_of() {
             if options.backup {
-                let _ = std.sys.Fs.copy_file(path.clone(), backup_path(path.clone())) ?? 0u64
+                let _ = std.sys.Fs.copy_file(path, backup_path(path)) ?? 0u64
             }
-            let _ = vmate_blood.core.ovpn.cipher.modify_config_cipher(path.clone()) catch { e => {
+            let _ = vmate_blood.core.ovpn.cipher.modify_config_cipher(path) catch { e => {
                 let _e = e
                 .NoChangeNeeded
             } }
@@ -326,7 +323,7 @@ fn lookup_country(
     cell: std.sync.Shared<std.sync.Mutex<ScanState>>,
     path: str,
     builtin: str,
-) -> vmate_blood.core.geo.CountryLookup needs { std.sys.Clock, std.sys.Dns, std.sys.Fs, http.Client } {
+) -> vmate_blood.core.geo.CountryLookup needs { std.sys.Dns, std.sys.Fs, http.Client } {
     std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, vmate_blood.core.geo.CountryLookup>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
         std.sync.Shared.with_mutex<ScanState, vmate_blood.core.geo.CountryLookup>(cell, |mut st: ScanState| {
             vmate_blood.core.geo.country_for_config_in(mut st.locator, mut handle, path, builtin) catch { e => {
@@ -359,8 +356,8 @@ fn record_success(
     country: str,
     source: str,
 ) needs { std.sys.Fs } {
-    let sha = vmate_blood.core.hash.sha256_file(path.clone()) ?? vmate_blood.core.hash.sha256_str(path.clone())
-    let remote = remote_host(path.clone())
+    let sha = vmate_blood.core.hash.sha256_file(path) ?? vmate_blood.core.hash.sha256_str(path)
+    let remote = remote_host(path)
     std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, ()>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
         let _ = vmate_blood.core.db.repo.record_success(
             mut handle,

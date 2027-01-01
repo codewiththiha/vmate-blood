@@ -116,7 +116,7 @@ pub fn country_for_config(
     mut locator: GeoLocator,
     mut repo: vmate_blood.core.db.repo.Repo,
     config_path: str,
-) -> CountryLookup needs { std.sys.Env, std.sys.Dns, http.Client, std.sys.Clock, std.sys.Fs }
+) -> CountryLookup needs { std.sys.Env, std.sys.Dns, http.Client, std.sys.Fs }
   fails { bsqlite.Error } {
     country_for_config_in(mut locator, mut repo, config_path, builtin_dir_or_empty())?
 }
@@ -138,7 +138,7 @@ pub fn country_for_config_in(
     mut repo: vmate_blood.core.db.repo.Repo,
     config_path: str,
     builtin: str,
-) -> CountryLookup needs { std.sys.Dns, http.Client, std.sys.Clock, std.sys.Fs }
+) -> CountryLookup needs { std.sys.Dns, http.Client, std.sys.Fs }
   fails { bsqlite.Error } {
     if !is_builtin_path_in(config_path, builtin) {
         match country_from_filename(config_path) {
@@ -165,27 +165,27 @@ pub fn country_for_config_in(
         .None => {}
     }
 
-    let cached = vmate_blood.core.db.repo.get_cached_country_by_ip(mut repo, ip.clone())?
+    let cached = vmate_blood.core.db.repo.get_cached_country_by_ip(mut repo, ip)?
     match cached {
         .Some(code) => {
-            vmate_blood.core.geo.cache.set(mut locator.memo, ip.clone(), code.clone())
+            vmate_blood.core.geo.cache.set(mut locator.memo, ip, code)
             return CountryLookup { country: code.clone(), source: .RemoteHost }
         }
         .None => {}
     }
 
-    let found = vmate_blood.core.geo.ipinfo.lookup_country(ip.clone(), locator.token)
+    let found = vmate_blood.core.geo.ipinfo.lookup_country(ip, locator.token)
     match found {
         .Some(code) => {
             let text = vmate_blood.core.country.text(code)
-            vmate_blood.core.db.repo.cache_country_for_ip(mut repo, ip.clone(), text) ?? ()
-            vmate_blood.core.geo.cache.set(mut locator.memo, ip.clone(), code.clone())
+            vmate_blood.core.db.repo.cache_country_for_ip(mut repo, ip, text) ?? ()
+            vmate_blood.core.geo.cache.set(mut locator.memo, ip, code)
             return CountryLookup { country: code.clone(), source: .IpApi }
         }
         .None => {}
     }
 
     // Cache UNKNOWN in the memo only: a SQLite UNKNOWN is a permanent miss.
-    vmate_blood.core.geo.cache.set(mut locator.memo, ip.clone(), vmate_blood.core.country.CountryCode.unknown())
+    vmate_blood.core.geo.cache.set(mut locator.memo, ip, vmate_blood.core.country.CountryCode.unknown())
     unknown_lookup()
 }

@@ -64,7 +64,7 @@ pub fn zsh_target(home: str, candidates: Vec<str>) -> CompletionTarget needs { s
 /// Install the completion script for `shell_name`, or print it when
 /// `print_script` is set.
 pub fn run(shell_name: str, print_script: bool) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let shell = match shell_from_name(shell_name.clone()) {
+    let shell = match shell_from_name(shell_name) {
         .Ok(found) => found
         .Err(message) => { return .Err(message) }
     }
@@ -80,10 +80,10 @@ pub fn run(shell_name: str, print_script: bool) -> Result<(), str> needs { std.s
         .Ok(found) => found
         .Err(message) => { return .Err(message) }
     }
-    let parent = std.path.parent(target.dest.clone()) catch { _ => { return .Err("cannot determine completions directory") } }
+    let parent = std.path.parent(target.dest) catch { _ => { return .Err("cannot determine completions directory") } }
     std.sys.Fs.make_dir_all(parent) catch { e => { return .Err("cannot create completions directory: $e") } }
     let dest = target.dest.clone()
-    std.sys.Fs.write(dest.clone(), std.bytes.of_str(script_for(shell))) catch { e => { return .Err("cannot write completions to $dest: $e") } }
+    std.sys.Fs.write(dest, std.bytes.of_str(script_for(shell))) catch { e => { return .Err("cannot write completions to $dest: $e") } }
     let label = shell_label(shell)
     vmate_blood.cli.print.outline("Installed $label completion for vmate-cli to $dest")
     match shell {

@@ -7,7 +7,7 @@
 namespace vmate_blood.core.connect.host
 
 /// A user command produced by the interactive UI.
-@derive(Eq)
+@derive(Copy, Eq)
 pub enum UserCommand {
     /// Move on to the next candidate.
     Next

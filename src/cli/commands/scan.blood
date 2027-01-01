@@ -47,13 +47,13 @@ pub fn resolve_defaults(
 /// Persist the explicitly-passed scan defaults to the settings file at
 /// `path`, printing the confirmation the original prints.
 pub fn persist_defaults(args: vmate_blood.cli.args.ScanArgs, path: str) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let us = vmate_blood.core.settings.load_from(path.clone())
+    let us = vmate_blood.core.settings.load_from(path)
     vmate_blood.core.settings.persist_scan(mut us, vmate_blood.core.settings.ScanDefaults {
         max_workers: args.max
         limit: args.limit
         timeout_secs: args.timeout_secs
     })
-    vmate_blood.core.settings.save_to(us, path.clone()) catch { _ => { return .Err("cannot save scan defaults") } }
+    vmate_blood.core.settings.save_to(us, path) catch { _ => { return .Err("cannot save scan defaults") } }
     vmate_blood.cli.print.out("Saved scan defaults to $path\n")
     .Ok(())
 }
@@ -81,11 +81,11 @@ fn store_error_text(e: vmate_blood.core.builtin.storage.StoreError) -> str {
 /// Materialize the built-in configs for `provider_name`/`proto_name` into
 /// `builtin_dir/<provider>/<proto>/`, announce them, and return the dir.
 pub fn materialize_builtins(provider_name: str, proto_name: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let provider = match vmate_blood.core.builtin.provider_from_name(provider_name.clone()) {
+    let provider = match vmate_blood.core.builtin.provider_from_name(provider_name) {
         .Some(found) => found
         .None => { return .Err("unknown provider '$provider_name'; available: vpn-gate") }
     }
-    let proto = match vmate_blood.core.builtin.proto_from_name(proto_name.clone()) {
+    let proto = match vmate_blood.core.builtin.proto_from_name(proto_name) {
         .Some(found) => found
         .None => { return .Err("invalid proto '$proto_name'; use udp or tcp") }
     }
@@ -133,7 +133,6 @@ pub fn pipeline(
 ) -> Result<PipelineResult, str> needs {
     std.os.ExitCleanup,
     std.os.Libc,
-    std.sys.Clock,
     std.sys.Dns,
     std.sys.Env,
     std.sys.Fs,
@@ -148,21 +147,21 @@ pub fn pipeline(
     vmate_blood.core.scan.report.ScanProgress,
     vmate_blood.core.system.killer.ProcessKiller,
 } {
-    vmate_blood.core.ovpn.process.VpnTester.set_binary(settings.openvpn_bin.clone())
+    vmate_blood.core.ovpn.process.VpnTester.set_binary(settings.openvpn_bin)
     vmate_blood.core.system.killer.ProcessKiller.set_killall_enabled(settings.killall_enabled)
     let us = vmate_blood.core.settings.load()
     let resolved = resolve_defaults(args, us)
     let dir = match args.dir {
         .Some(found) => found.clone()
         .None => {
-            let made = materialize_builtins(args.provider.clone(), args.proto.clone())
+            let made = materialize_builtins(args.provider, args.proto)
             match made {
                 .Ok(found) => found
                 .Err(message) => { return .Err(message) }
             }
         }
     }
-    let repo = match vmate_blood.cli.db.open_db(settings.db_path.clone()) {
+    let repo = match vmate_blood.cli.db.open_db(settings.db_path) {
         .Ok(found) => found
         .Err(message) => { return .Err(message) }
     }
@@ -185,7 +184,7 @@ pub fn pipeline(
             return .Err(message)
         }
     }
-    let locator = vmate_blood.core.geo.new_locator(settings.ipinfo_token.clone())
+    let locator = vmate_blood.core.geo.new_locator(settings.ipinfo_token)
     let source = std.tasks.CancelSource.new()
     let token = std.tasks.CancelSource.token(source)
     let use_bar = interactive && verbose == 0u64
@@ -259,7 +258,7 @@ pub fn pipeline(
     } else {
         report
     }
-    print_report(report, settings.db_path.clone())
+    print_report(report, settings.db_path)
     match args.export {
         .Some(raw_dest) => {
             let dest = vmate_blood.core.paths.expand(raw_dest) catch { _ => {
@@ -313,7 +312,6 @@ pub fn run(
 ) -> Result<(), str> needs {
     std.os.ExitCleanup,
     std.os.Libc,
-    std.sys.Clock,
     std.sys.Dns,
     std.sys.Env,
     std.sys.Fs,
