@@ -123,3 +123,108 @@ test "builtin: paths reconstruct identity and export names" {
         assert export_name(bad, "JP").is_none()
     }
 }
+
+fn storage_test_config() -> BuiltinConfig {
+    BuiltinConfig {
+        provider: Provider.VpnGate
+        remote: "remote example.net 1194".clone()
+        proto: Proto.Udp
+    }
+}
+
+fn storage_command_ok(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for arg in args {
+        cmd.args.push(arg.clone())
+    }
+    cmd.stdout = std.sys.Stream.Null
+    cmd.stderr = std.sys.Stream.Null
+    let outcome = try std.sys.Process.run_status(cmd)
+    match outcome {
+        .Ok(out) => {
+            match out.status {
+                .Code { code } => code == 0u8
+                _ => false
+            }
+        }
+        .Err(_) => false
+    }
+}
+
+@target(os: "macos")
+test "builtin: storage reuses matching read-only config" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vmate-reuse")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = std.r#test.TempDir.path(temp)
+        let cfg = storage_test_config()
+        let path = vmate_blood.core.builtin.storage.materialize(cfg.clone(), root.clone())?
+        let chmod_args = Vec.new<str>()
+        chmod_args.push("444".clone())
+        chmod_args.push(path.clone())
+        assert storage_command_ok("chmod", chmod_args)
+        let before = std.sys.Fs.stat(path.clone())?
+        let again = vmate_blood.core.builtin.storage.materialize(cfg.clone(), root.clone())?
+        assert again == path
+        let after = std.sys.Fs.stat(path.clone())?
+        assert before.inode == after.inode
+        assert before.inode_hi == after.inode_hi
+        assert before.dev == after.dev
+        assert before.modified == after.modified
+        assert (std.sys.Fs.read_text(path.clone()) ?? "".clone()) == build_config(cfg)
+    }
+}
+
+@target(os: "macos")
+test "builtin: storage atomically replaces stale read-only config" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vmate-replace")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = std.r#test.TempDir.path(temp)
+        let cfg = storage_test_config()
+        let path = vmate_blood.core.builtin.storage.materialize(cfg.clone(), root.clone())?
+        std.sys.Fs.write(path.clone(), std.bytes.of_str("old generated config")) ?? std.test.fail_msg("seed stale")
+        let chmod_args = Vec.new<str>()
+        chmod_args.push("444".clone())
+        chmod_args.push(path.clone())
+        assert storage_command_ok("chmod", chmod_args)
+        let before = std.sys.Fs.stat(path.clone())?
+        let replaced = vmate_blood.core.builtin.storage.materialize(cfg.clone(), root.clone())?
+        assert replaced == path
+        let after = std.sys.Fs.stat(path.clone())?
+        assert before.inode != after.inode || before.inode_hi != after.inode_hi || before.dev != after.dev
+        assert (std.sys.Fs.read_text(path.clone()) ?? "".clone()) == build_config(cfg)
+    }
+}
+
+@target(os: "macos")
+test "builtin: storage refuses generated-file symlink" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let temp: std.r#test.TempDir = std.r#test.TempDir.with_prefix("vmate-symlink")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = std.r#test.TempDir.path(temp)
+        let cfg = storage_test_config()
+        let path = vmate_blood.core.builtin.storage.materialize(cfg.clone(), root.clone())?
+        let target = std.path.join(root.clone(), "do-not-change")
+        std.sys.Fs.write(target.clone(), std.bytes.of_str("original")) ?? std.test.fail_msg("seed target")
+        std.sys.Fs.remove(path.clone()) ?? std.test.fail_msg("remove generated")
+        let link_args = Vec.new<str>()
+        link_args.push("-s".clone())
+        link_args.push(target.clone())
+        link_args.push(path.clone())
+        assert storage_command_ok("ln", link_args)
+        let outcome = try vmate_blood.core.builtin.storage.materialize(cfg.clone(), root.clone())
+        match outcome {
+            .Ok(_) => { std.test.fail_msg("symlink accepted") }
+            .Err(e) => {
+                match e {
+                    .Symlink { path: refused } => assert refused == path.clone()
+                    _ => { std.test.fail_msg("wrong storage error") }
+                }
+            }
+        }
+        assert (std.sys.Fs.read_text(target.clone()) ?? "".clone()) == "original"
+        let link_stat = std.sys.Fs.lstat(path.clone())?
+        assert link_stat.kind is std.sys.FileKind.Symlink
+    }
+}
