@@ -162,7 +162,7 @@ fn drain_quit(mut scr: terminal.Screen, input: [u8]) -> bool {
 }
 
 /// Whether a shutdown signal is pending on the optional watcher.
-fn signal_ready(watcher: Option<std.sys.SignalWatcher>) -> bool needs { std.sys.Signals } {
+pub fn signal_ready(watcher: Option<std.sys.SignalWatcher>) -> bool needs { std.sys.Signals } {
     match watcher {
         .Some(w) => {
             match vmate_blood.core.system.signal.poll_shutdown(w) {

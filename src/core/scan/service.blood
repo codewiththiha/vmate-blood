@@ -143,6 +143,7 @@ pub fn scan_prepared(
     }
     let cell = std.sync.Shared.new_mutex<ScanState>(state)
 
+    // Blood caps parallel runs at 64 (PAR_MAX_RUNS); for_n_bounded handles it.
     let _ = std.tasks.for_n_bounded(total, workers, |index: u64| -> u64 {
         if std.tasks.CancelToken.is_cancelled(cancel) {
             return 0u64

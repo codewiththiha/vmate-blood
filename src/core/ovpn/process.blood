@@ -283,8 +283,7 @@ pub fn spawn_openvpn(bin: str, args: Vec<str>, timeout_ns: u64) -> Result<OpenVp
 
 /// Capture options for spawning OpenVPN or its timeout wrapper: null stdin,
 /// merged stdout/stderr, own process group for clean teardown.
-fn capture_options() -> std.sys.SpawnOptions
-    needs { std.sys.Process } {
+fn capture_options() -> std.sys.SpawnOptions {
     std.sys.SpawnOptions {
         stdin: std.sys.StdinMode.Null
         stdout: std.sys.Stream.Capture
@@ -316,15 +315,17 @@ pub fn read_lines(mut handle: OpenVpnHandle, timeout_ns: u64) -> Vec<str> {
     drain_lines(mut handle)
 }
 
-/// Read whatever output is already buffered without blocking, and return the
+/// Read whatever output is ready within a short slice, and return the
 /// complete lines.
 ///
-/// Uses `read_stdout_some`, a true non-blocking read. A bounded
-/// `read_stdout_within` can block forever when OpenVPN hangs with a descendant
-/// holding the stdout pipe open, starving the watchdog fiber; this returns
-/// immediately so the monitor loop can re-check the deadline on its own.
+/// `read_stdout_some` blocks until data or EOF, which starves the watchdog
+/// fiber when OpenVPN hangs without writing. A bounded `read_stdout_within`
+/// with a short slice returns after the slice ends so the monitor loop can
+/// re-check the deadline and the cancel token on its own. The `timeout`
+/// wrapper hard-kills the process on a real OS timer, closing the pipe and
+/// unblocking any lingering read.
 pub fn read_lines_nb(mut handle: OpenVpnHandle) -> Vec<str> {
-    let read = std.sys.IoChild.read_stdout_some(mut handle.child, mut handle.buffer) catch { e => {
+    let read = std.sys.IoChild.read_stdout_within(mut handle.child, mut handle.buffer, MONITOR_SLICE_NS) catch { e => {
         let _e = e
         return Vec.new<str>()
     } }
@@ -495,15 +496,12 @@ fn watchdog_kill_loop(
 /// The read loop of `monitor_test`, run without the watchdog.
 ///
 /// Split out so the watchdog can be stopped and joined after the loop
-/// returns. The read is non-blocking (`timeout_ns = 0`): OpenVPN can hang
-/// with a descendant holding the stdout pipe open, which makes a bounded
-/// `read_stdout_within` block forever and starve the watchdog fiber. A
-/// non-blocking drain plus a short yield lets this loop re-check the deadline
-/// and the cancel token on its own, so the loop returns `.TimedOut` and the
-/// caller's `kill_graceful` tears the process down. When the watchdog kills
-/// OpenVPN, `ensure_stopped` reports the process gone and the loop maps that
-/// to `TimedOut` or `Cancelled` by re-checking the deadline and the cancel
-/// token.
+/// returns. The read is bounded to a short slice: `read_lines_nb` calls
+/// `read_stdout_within(buf, MONITOR_SLICE_NS)`, so the loop re-checks the
+/// deadline and the cancel token on its own each slice instead of blocking
+/// forever on a hung OpenVPN. When the watchdog kills OpenVPN, the pipe
+/// closes, the read returns, and `ensure_stopped` maps that to `.TimedOut`
+/// or `.Cancelled` by re-checking the deadline and the cancel token.
 fn monitor_loop(
     mut handle: OpenVpnHandle,
     deadline: u64,

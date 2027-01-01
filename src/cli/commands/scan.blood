@@ -186,7 +186,6 @@ pub fn pipeline(
             return .Err(message)
         }
     }
-    let locator = vmate_blood.core.geo.new_locator(settings.ipinfo_token)
     let source = std.tasks.CancelSource.new()
     let token = std.tasks.CancelSource.token(source)
     let use_bar = interactive && verbose == 0u64
@@ -231,11 +230,69 @@ pub fn pipeline(
         std.sync.Channel.release(move prepared_ch)
         result
     } else if verbose == 0u64 {
-        vmate_blood.core.scan.service.scan_prepared(options, move prepared, cell, move locator, token)
-    } else {
-        provide { VerboseProgress } {
-            vmate_blood.core.scan.service.scan_prepared(options, move prepared, cell, move locator, token)
+        // Non-TUI path: fork the scan and poll signals.
+        let plain_watcher = vmate_blood.cli.ui.scan_input.open_watcher()
+        let plain_ch = std.sync.Channel.new<Option<vmate_blood.core.scan.service.PreparedScan>>(1u64)
+        let _ = std.sync.Channel.send(plain_ch, .Some(move prepared))
+        let plain_ipinfo = settings.ipinfo_token.clone()
+        let plain_result = scope {
+            let task = fork {
+                let found = std.sync.Channel.recv(plain_ch) ?? .None
+                match found {
+                    .Some(prep) => {
+                        let loc = vmate_blood.core.geo.new_locator(plain_ipinfo)
+                        vmate_blood.core.scan.service.scan_prepared(options, prep, cell, move loc, token)
+                    }
+                    .None => Result<vmate_blood.core.scan.report.ScanReport, str>.Err("scan input unavailable")
+                }
+            }
+            loop {
+                if std.tasks.Task.is_finished(task) {
+                    break
+                }
+                if vmate_blood.cli.ui.scan_tui.signal_ready(plain_watcher) {
+                    token.cancel()
+                }
+            }
+            std.sync.Channel.close(plain_ch)
+            std.tasks.Task.join_ok(move task)
         }
+        vmate_blood.cli.ui.scan_input.close_watcher(plain_watcher)
+        std.sync.Channel.release(move plain_ch)
+        plain_result
+    } else {
+        // Verbose path: fork the scan and poll signals.
+        let verbose_watcher = vmate_blood.cli.ui.scan_input.open_watcher()
+        let verbose_ch = std.sync.Channel.new<Option<vmate_blood.core.scan.service.PreparedScan>>(1u64)
+        let _ = std.sync.Channel.send(verbose_ch, .Some(move prepared))
+        let verbose_ipinfo = settings.ipinfo_token.clone()
+        let verbose_result = scope {
+            let task = fork {
+                let found = std.sync.Channel.recv(verbose_ch) ?? .None
+                match found {
+                    .Some(prep) => {
+                        let loc = vmate_blood.core.geo.new_locator(verbose_ipinfo)
+                        provide { VerboseProgress } {
+                            vmate_blood.core.scan.service.scan_prepared(options, prep, cell, move loc, token)
+                        }
+                    }
+                    .None => Result<vmate_blood.core.scan.report.ScanReport, str>.Err("scan input unavailable")
+                }
+            }
+            loop {
+                if std.tasks.Task.is_finished(task) {
+                    break
+                }
+                if vmate_blood.cli.ui.scan_tui.signal_ready(verbose_watcher) {
+                    token.cancel()
+                }
+            }
+            std.sync.Channel.close(verbose_ch)
+            std.tasks.Task.join_ok(move task)
+        }
+        vmate_blood.cli.ui.scan_input.close_watcher(verbose_watcher)
+        std.sync.Channel.release(move verbose_ch)
+        verbose_result
     }
     let report = match outcome {
         .Err(message) => {
