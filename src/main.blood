@@ -41,7 +41,7 @@ pub fn main() -> u8 needs {
         vmate_blood.core.system.killer.ProcessKiller.Real,
         vmate_blood.core.system.killer.ProcessRegistry.Live,
     } {
-        let parsed = try cli.parse_versioned<vmate_blood.cli.args.Cli>("vmate-blood", "0.1.0", std.os.args())
+        let parsed = try cli.parse_versioned<vmate_blood.cli.args.Cli>("vmate-blood", "0.1.1", std.os.args())
         match parsed {
             .Ok(cli) => dispatch(cli)
             .Err(usage) => {
