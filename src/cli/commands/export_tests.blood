@@ -27,9 +27,11 @@ fn stored(path: str, country: str) -> vmate_blood.core.db.models.StoredConfig {
 }
 
 /// A filter that only lets `code` through.
-fn filter_of(code: str) -> vmate_blood.core.filter.CountryFilter {
+fn filter_of(code: str) -> vmate_blood.core.filter.CountryFilter needs { std.test.Asserts } {
     let filter = vmate_blood.core.filter.new()
-    vmate_blood.core.filter.add(mut filter, code.clone()) catch { _ => { } }
+    vmate_blood.core.filter.add(mut filter, code.clone()) catch { e => {
+        std.test.fail_msg(vmate_blood.core.country.error_text(e))
+    } }
     filter
 }
 

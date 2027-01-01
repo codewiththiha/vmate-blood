@@ -63,7 +63,7 @@ pub fn materialize_into(provider: vmate_blood.core.builtin.Provider, proto: vmat
     let configs = vmate_blood.core.builtin.enumerate(provider, proto)
     let count = configs.len()
     for cfg in configs {
-        vmate_blood.core.builtin.storage.materialize(cfg, dir.clone()) catch { e => { return .Err(store_error_text(e)) } }
+        vmate_blood.core.builtin.storage.materialize(cfg, dir) catch { e => { return .Err(store_error_text(e)) } }
     }
     .Ok(count)
 }
@@ -146,7 +146,10 @@ pub fn pipeline(
     http.Client,
     vmate_blood.core.ovpn.process.VpnTester,
     vmate_blood.core.scan.report.ScanProgress,
+    vmate_blood.core.system.killer.ProcessKiller,
 } {
+    vmate_blood.core.ovpn.process.VpnTester.set_binary(settings.openvpn_bin.clone())
+    vmate_blood.core.system.killer.ProcessKiller.set_killall_enabled(settings.killall_enabled)
     let us = vmate_blood.core.settings.load()
     let resolved = resolve_defaults(args, us)
     let dir = match args.dir {
@@ -164,9 +167,6 @@ pub fn pipeline(
         .Err(message) => { return .Err(message) }
     }
     let cell = vmate_blood.cli.db.cell_of(move repo)
-    let locator = vmate_blood.core.geo.new_locator(settings.ipinfo_token.clone())
-    let source = std.tasks.CancelSource.new()
-    let token = std.tasks.CancelSource.token(source)
     let interactive = vmate_blood.cli.ui.term.interactive()
     let options = vmate_blood.core.scan.report.ScanOptions {
         dir: dir
@@ -178,6 +178,16 @@ pub fn pipeline(
         no_save: args.no_save
         filter: vmate_blood.core.filter.copy(settings.filter)
     }
+    let prepared = match vmate_blood.core.scan.service.prepare_scan(options) {
+        .Ok(found) => found
+        .Err(message) => {
+            vmate_blood.cli.db.close_cell(move cell)
+            return .Err(message)
+        }
+    }
+    let locator = vmate_blood.core.geo.new_locator(settings.ipinfo_token.clone())
+    let source = std.tasks.CancelSource.new()
+    let token = std.tasks.CancelSource.token(source)
     let use_bar = interactive && verbose == 0u64
     let outcome = if use_bar {
         let state = std.sync.Shared.new_mutex(vmate_blood.cli.ui.progress.new_state(bar_prefix(vmate_blood.core.filter.codes(vmate_blood.core.filter.copy(settings.filter)))))
@@ -185,11 +195,19 @@ pub fn pipeline(
         let watcher = vmate_blood.cli.ui.scan_input.open_watcher()
         let ipinfo = settings.ipinfo_token.clone()
         let buf: [u8; 64] = [0; 64]
+        let prepared_ch = std.sync.Channel.new<Option<vmate_blood.core.scan.service.PreparedScan>>(1u64)
+        let _ = std.sync.Channel.send(prepared_ch, .Some(move prepared))
         let result = scope {
             let task = fork {
-                provide { vmate_blood.cli.ui.progress.BarProgress(state.share()) } {
-                    let locator = vmate_blood.core.geo.new_locator(ipinfo)
-                    vmate_blood.core.scan.service.scan(options, cell, move locator, token)
+                let prepared = std.sync.Channel.recv(prepared_ch) ?? .None
+                match prepared {
+                    .Some(found) => {
+                        provide { vmate_blood.cli.ui.progress.BarProgress(state.share()) } {
+                            let locator = vmate_blood.core.geo.new_locator(ipinfo)
+                            vmate_blood.core.scan.service.scan_prepared(options, move found, cell, move locator, token)
+                        }
+                    }
+                    .None => Result<vmate_blood.core.scan.report.ScanReport, str>.Err("scan input unavailable")
                 }
             }
             let keys_live = true
@@ -204,17 +222,19 @@ pub fn pipeline(
                 }
             }
             let joined = std.tasks.Task.join_ok(move task)
-            std.sync.Shared.release_mutex_with(move state) { move st => { } }
+            std.sync.Shared.release_mutex_with(move state) { move _st => { } }
             joined
         }
         terminal.Host.close(move host)
         vmate_blood.cli.ui.scan_input.close_watcher(watcher)
+        std.sync.Channel.close(prepared_ch)
+        std.sync.Channel.release(move prepared_ch)
         result
     } else if verbose == 0u64 {
-        vmate_blood.core.scan.service.scan(options, cell, move locator, token)
+        vmate_blood.core.scan.service.scan_prepared(options, move prepared, cell, move locator, token)
     } else {
         provide { VerboseProgress } {
-            vmate_blood.core.scan.service.scan(options, cell, move locator, token)
+            vmate_blood.core.scan.service.scan_prepared(options, move prepared, cell, move locator, token)
         }
     }
     let report = match outcome {
@@ -306,6 +326,7 @@ pub fn run(
     http.Client,
     vmate_blood.core.ovpn.process.VpnTester,
     vmate_blood.core.scan.report.ScanProgress,
+    vmate_blood.core.system.killer.ProcessKiller,
 } {
     if settings.save_defaults {
         let path = vmate_blood.core.paths.settings_path() catch { _ => { return .Err("cannot resolve the settings path") } }

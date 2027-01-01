@@ -111,9 +111,11 @@ fn seed(dir: str, name: str) needs { std.sys.Fs, std.test.Asserts } {
 }
 
 /// A filter that only lets `code` through.
-fn filter_of(code: str) -> vmate_blood.core.filter.CountryFilter {
+fn filter_of(code: str) -> vmate_blood.core.filter.CountryFilter needs { std.test.Asserts } {
     let filter = vmate_blood.core.filter.new()
-    vmate_blood.core.filter.add(mut filter, code.clone()) catch { _ => { } }
+    vmate_blood.core.filter.add(mut filter, code.clone()) catch { e => {
+        std.test.fail_msg(vmate_blood.core.country.error_text(e))
+    } }
     filter
 }
 
@@ -123,7 +125,7 @@ fn stored(
     status: vmate_blood.core.db.models.ConfigStatus,
 ) -> i64 needs { std.sys.Fs } {
     std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, i64>(cell, |mut handle: vmate_blood.core.db.repo.Repo| {
-        vmate_blood.core.db.repo.count_configs(mut handle, status) catch { _ => { return 0i64 } }
+        vmate_blood.core.db.repo.count_configs(mut handle, status) ?? 0i64
     })
 }
 

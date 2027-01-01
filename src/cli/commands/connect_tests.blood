@@ -33,7 +33,7 @@ fn test_env() -> std.sys.EnvMap {
 fn jp_filter() -> vmate_blood.core.filter.CountryFilter {
     let values = Vec.new<str>()
     values.push("JP")
-    vmate_blood.core.filter.from_args(values) catch { _ => { return vmate_blood.core.filter.new() } }
+    vmate_blood.core.filter.from_args(values) ?? vmate_blood.core.filter.new()
 }
 
 /// Plain connect args.

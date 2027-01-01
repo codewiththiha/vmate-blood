@@ -6,6 +6,16 @@
 /// Mirrors the Rust repo tests in `db/repo/mod.rs` and `db/outcomes.rs`.
 namespace vmate_blood.core.db.repo
 
+/// A private in-memory database with the schema applied (tests).
+pub fn open_memory() -> Repo needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_memory_rw()?
+    let repo = Repo { db }
+    errdefer close(move repo)
+    bsqlite.Database.seed_random(mut repo.db)?
+    migrate(mut repo)?
+    repo
+}
+
 fn filter_none() -> vmate_blood.core.filter.CountryFilter {
     vmate_blood.core.filter.new()
 }

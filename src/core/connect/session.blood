@@ -63,7 +63,7 @@ pub fn phase2_action(line: str) -> Phase2Action {
 /// Copying the path, toggling verbose output and the help screen belong to
 /// the host: the service always feeds it lines, so the toggle state survives
 /// crashes and reconnects.
-pub fn phase2_command(command: vmate_blood.core.connect.host.UserCommand) -> Phase2Command {
+priv fn phase2_command(command: vmate_blood.core.connect.host.UserCommand) -> Phase2Command {
     match command {
         .Next => .Next
         .Reconnect => .Reconnect

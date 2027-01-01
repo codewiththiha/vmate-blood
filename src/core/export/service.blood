@@ -45,7 +45,7 @@ pub fn desired_name(src: str, country: str) -> str needs { std.sys.Env } {
     match vmate_blood.core.builtin.export_name(src, country) {
         .Some(name) => name
         .None => {
-            let base = std.path.file_name(src) catch { _ => "config.ovpn" }
+            let base = std.path.file_name(src) ?? "config.ovpn"
             sanitize_filename(base, country)
         }
     }
@@ -123,8 +123,14 @@ fn last_dot(s: str) -> Option<u64> {
 fn copy_config(src: str, country: str, dest: str) -> bool needs { std.sys.Fs, std.sys.Env } {
     let desired = desired_name(src, country)
     let dst = unique_destination(dest, desired)
-    let bytes = std.sys.Fs.read(src) catch { _ => { return false } }
-    std.sys.Fs.write(dst, bytes) catch { _ => { return false } }
+    let bytes = std.sys.Fs.read(src) catch { e => {
+        let _e = e
+        return false
+    } }
+    std.sys.Fs.write(dst, bytes) catch { e => {
+        let _e = e
+        return false
+    } }
     true
 }
 

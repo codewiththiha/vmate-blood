@@ -58,7 +58,7 @@ fn rebuild(mut m: RecentModel) {
         while index < m.entries.len() {
             match m.entries.get_cloned(index) {
                 .Some(entry) => {
-                    if matches(entry, needle.clone()) {
+                    if matches(entry, needle) {
                         out.push(index)
                     }
                 }
@@ -136,7 +136,7 @@ fn path_at(m: RecentModel, pos: u64) -> Option<str> {
 }
 
 /// The raw path of the selected entry, when one is selected.
-pub fn selected_path(m: RecentModel) -> Option<str> {
+priv fn selected_path(m: RecentModel) -> Option<str> {
     path_at(m, m.selected)
 }
 

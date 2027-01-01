@@ -45,7 +45,7 @@ pub fn parse(raw: str) -> CountryCode fails { CountryError } {
 /// original `StoredConfig::country_code()`, used where stored data may
 /// predate validation.
 pub fn parse_or_unknown(raw: str) -> CountryCode {
-    try { parse(raw)? } catch { _ => CountryCode.unknown() }
+    parse(raw) ?? CountryCode.unknown()
 }
 
 /// Human-readable error text, matching the original `thiserror` messages.

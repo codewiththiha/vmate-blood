@@ -166,7 +166,10 @@ fn storage_status(db_path: str) -> str needs { std.sys.Fs } {
 
 /// The parent directory of `path`, or `.` when it has none.
 fn parent_of(path: str) -> str {
-    let parent = std.path.parent(path) catch { _ => { return "." } }
+    let parent = std.path.parent(path) catch { e => {
+        let _e = e
+        return "."
+    } }
     if parent.is_empty() {
         "."
     } else {

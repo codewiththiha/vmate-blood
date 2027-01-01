@@ -50,6 +50,26 @@ struct ScanOutcome {
     fatal: str
 }
 
+/// Environment-dependent inputs prepared before a scan worker starts.
+///
+/// Both fields are data, so a fork can receive them without capturing the
+/// process-global environment service.
+pub struct PreparedScan {
+    paths: Vec<str>
+    builtin: str
+}
+
+/// Resolve and validate the configs and builtin directory on the caller.
+pub fn prepare_scan(options: vmate_blood.core.scan.report.ScanOptions) -> Result<PreparedScan, str>
+    needs { std.sys.Env, std.sys.Fs } {
+    let paths = match prepare_paths(options) {
+        .Ok(found) => found
+        .Err(message) => { return .Err(message) }
+    }
+    let builtin = builtin_dir_or_empty()
+    .Ok(PreparedScan { paths: paths, builtin: builtin })
+}
+
 /// Run a scan over the configs in `options.dir`.
 ///
 /// `repo` is the shared database the scan stores its results in; the caller
@@ -58,7 +78,7 @@ struct ScanOutcome {
 /// outside (a Ctrl+C, say). The scan never cancels that token itself: the
 /// match limit and a fatal tester error stop the scan through the shared
 /// state.
-pub fn scan(
+priv fn scan(
     options: vmate_blood.core.scan.report.ScanOptions,
     repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
     move locator: vmate_blood.core.geo.GeoLocator,
@@ -75,14 +95,40 @@ pub fn scan(
         vmate_blood.core.ovpn.process.VpnTester,
         vmate_blood.core.scan.report.ScanProgress,
     } {
-    let paths = match prepare_paths(options) {
+    let prepared = match prepare_scan(options) {
         .Ok(found) => found
         .Err(message) => { return .Err(message) }
     }
+    scan_prepared(options, prepared, repo, move locator, cancel)
+}
+
+/// Run a scan from inputs prepared on the calling thread.
+///
+/// This entry point deliberately has no `std.sys.Env` requirement, making it
+/// safe to place inside a fork. Preparation errors are returned by
+/// `prepare_scan` before any worker starts.
+pub fn scan_prepared(
+    options: vmate_blood.core.scan.report.ScanOptions,
+    move prepared: PreparedScan,
+    repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
+    move locator: vmate_blood.core.geo.GeoLocator,
+    cancel: std.tasks.CancelToken,
+) -> Result<vmate_blood.core.scan.report.ScanReport, str>
+    needs {
+        std.os.Libc,
+        std.sys.Clock,
+        std.sys.Dns,
+        std.sys.Fs,
+        http.Client,
+        std.tasks.Tasks,
+        vmate_blood.core.ovpn.process.VpnTester,
+        vmate_blood.core.scan.report.ScanProgress,
+    } {
+    let paths = prepared.paths
     let total = paths.len()
     vmate_blood.core.scan.report.ScanProgress.total(total)
 
-    let builtin = builtin_dir_or_empty()
+    let builtin = prepared.builtin
     let workers = vmate_blood.core.scan.resources.workers(options.workers)
     let limit = options.limit
     let timeout_ns = options.timeout_ms * 1000000u64
@@ -204,9 +250,10 @@ fn prepare_paths(options: vmate_blood.core.scan.report.ScanOptions) -> Result<Ve
     if options.modify {
         for path in paths.view_of() {
             if options.backup {
-                let _ = std.sys.Fs.copy_file(path.clone(), backup_path(path.clone())) catch { _ => { 0u64 } }
+                let _ = std.sys.Fs.copy_file(path.clone(), backup_path(path.clone())) ?? 0u64
             }
-            let _ = vmate_blood.core.ovpn.cipher.modify_config_cipher(path.clone()) catch { _ => {
+            let _ = vmate_blood.core.ovpn.cipher.modify_config_cipher(path.clone()) catch { e => {
+                let _e = e
                 .NoChangeNeeded
             } }
         }
@@ -226,7 +273,7 @@ fn backup_path(path: str) -> str {
 /// The dir is resolved once, on the thread that may read the environment, and
 /// handed to the workers: the environment is not shareable.
 fn builtin_dir_or_empty() -> str needs { std.sys.Env } {
-    vmate_blood.core.paths.builtin_dir() catch { _ => { return "" } }
+    vmate_blood.core.paths.builtin_dir() ?? ""
 }
 
 /// Whether the scan stopped: the limit was reached, or a probe failed.
@@ -282,7 +329,8 @@ fn lookup_country(
 ) -> vmate_blood.core.geo.CountryLookup needs { std.sys.Clock, std.sys.Dns, std.sys.Fs, http.Client } {
     std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, vmate_blood.core.geo.CountryLookup>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
         std.sync.Shared.with_mutex<ScanState, vmate_blood.core.geo.CountryLookup>(cell, |mut st: ScanState| {
-            vmate_blood.core.geo.country_for_config_in(mut st.locator, mut handle, path, builtin) catch { _ => {
+            vmate_blood.core.geo.country_for_config_in(mut st.locator, mut handle, path, builtin) catch { e => {
+                let _e = e
                 return vmate_blood.core.geo.unknown_lookup()
             } }
         })
@@ -293,7 +341,8 @@ fn lookup_country(
 fn record_failure(repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>, path: str)
     needs { std.sys.Fs } {
     std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, ()>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
-        vmate_blood.core.db.repo.record_failure(mut handle, path.clone(), "connection test failed") catch { _ => {
+        vmate_blood.core.db.repo.record_failure(mut handle, path.clone(), "connection test failed") catch { e => {
+            let _e = e
             return
         } }
     })
@@ -310,9 +359,7 @@ fn record_success(
     country: str,
     source: str,
 ) needs { std.sys.Fs } {
-    let sha = vmate_blood.core.hash.sha256_file(path.clone()) catch { _ => {
-        vmate_blood.core.hash.sha256_str(path.clone())
-    } }
+    let sha = vmate_blood.core.hash.sha256_file(path.clone()) ?? vmate_blood.core.hash.sha256_str(path.clone())
     let remote = remote_host(path.clone())
     std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, ()>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
         let _ = vmate_blood.core.db.repo.record_success(
@@ -322,13 +369,19 @@ fn record_success(
             remote,
             country.clone(),
             source.clone(),
-        ) catch { _ => { return } }
+        ) catch { e => {
+            let _e = e
+            return
+        } }
     })
 }
 
 /// The remote host of the config at `path`, when it has one.
 fn remote_host(path: str) -> Option<str> needs { std.sys.Fs } {
-    let host = vmate_blood.core.ovpn.parser.parse_remote_host(path) catch { _ => { return .None } }
+    let host = vmate_blood.core.ovpn.parser.parse_remote_host(path) catch { e => {
+        let _e = e
+        return .None
+    } }
     .Some(host)
 }
 

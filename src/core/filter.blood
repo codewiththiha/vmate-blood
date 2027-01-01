@@ -54,7 +54,7 @@ pub fn is_empty(filter: CountryFilter) -> bool {
 }
 
 /// Number of countries in the filter.
-pub fn len(filter: CountryFilter) -> u64 {
+priv fn len(filter: CountryFilter) -> u64 {
     filter.codes.len()
 }
 
@@ -102,10 +102,5 @@ pub fn codes(filter: CountryFilter) -> Vec<str> {
 /// The scan keeps its own copy in the state its workers share, so the filter
 /// stays usable while the workers run.
 pub fn copy(filter: CountryFilter) -> CountryFilter {
-    let list = codes(filter)
-    let out = new()
-    for code in list.view_of() {
-        add(mut out, code.clone()) catch { _ => { } }
-    }
-    out
+    CountryFilter { codes: filter.codes.clone() }
 }

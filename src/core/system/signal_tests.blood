@@ -28,7 +28,7 @@ test "signal: an interrupt means ctrl c" {
                 let reason = shutdown_reason(move watcher)
                 assert reason == .CtrlC
             }
-            .None => {}
+            .None => { std.test.fail_msg("shutdown watcher unavailable") }
         }
     }
 }
@@ -41,7 +41,7 @@ test "signal: a termination means term" {
                 let reason = shutdown_reason(move watcher)
                 assert reason == .Term
             }
-            .None => {}
+            .None => { std.test.fail_msg("shutdown watcher unavailable") }
         }
     }
 }
@@ -54,7 +54,7 @@ test "signal: a hangup means the terminal closed" {
                 let reason = shutdown_reason(move watcher)
                 assert reason == .Hangup
             }
-            .None => {}
+            .None => { std.test.fail_msg("shutdown watcher unavailable") }
         }
     }
 }
@@ -78,7 +78,7 @@ test "signal: poll sees a pending signal without blocking" {
                 let closed = try std.sys.SignalWatcher.close(move watcher)
                 let _ = closed
             }
-            .None => {}
+            .None => { std.test.fail_msg("shutdown watcher unavailable") }
         }
     }
 }

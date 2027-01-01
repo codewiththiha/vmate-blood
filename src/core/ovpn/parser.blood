@@ -15,7 +15,7 @@ pub enum ParseError {
 }
 
 /// Error text for a `ParseError`, matching the original messages.
-pub fn error_text(e: ParseError) -> str {
+priv fn error_text(e: ParseError) -> str {
     match e {
         .NoRemote => "config file contains no 'remote' directive"
         .Empty => "config file is empty"

@@ -57,7 +57,7 @@ pub fn error_text(e: RootError) -> str {
 }
 
 /// The key part of a `KEY=value` assignment.
-pub fn key_of(assignment: str) -> str {
+priv fn key_of(assignment: str) -> str {
     let parts = assignment.split("=")
     parts.get_cloned(0) ?? ""
 }
@@ -84,8 +84,14 @@ pub fn sudo_uid_gid() -> Option<(u32, u32)> needs { std.sys.Env } {
     let gid = std.sys.Env.var_non_empty("SUDO_GID")
     match (uid, gid) {
         (.Some(uid_text), .Some(gid_text)) => {
-            let uid = std.num.parse_u64(uid_text) catch { _ => { return .None } }
-            let gid = std.num.parse_u64(gid_text) catch { _ => { return .None } }
+            let uid = std.num.parse_u64(uid_text) catch { e => {
+                let _e = e
+                return .None
+            } }
+            let gid = std.num.parse_u64(gid_text) catch { e => {
+                let _e = e
+                return .None
+            } }
             .Some((uid.to_u32(), gid.to_u32()))
         }
         _ => .None
@@ -101,7 +107,7 @@ pub fn is_elevated() -> bool needs { std.sys.Env } {
 }
 
 /// `KEY=value` assignments that re-create the user's identity after `sudo`.
-pub fn carried_environment() -> Vec<str> needs { std.sys.Env } {
+priv fn carried_environment() -> Vec<str> needs { std.sys.Env } {
     let out = Vec.new<str>()
     for key in CARRIED_ENV {
         match std.sys.Env.var_non_empty(key) {
@@ -132,7 +138,7 @@ pub fn interactive() -> bool needs { std.sys.Stdio } {
 pub fn repair_ownership(path: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     match sudo_uid_gid() {
         .Some((uid, gid)) => {
-            let exists = std.sys.Fs.exists(path) catch { _ => false }
+            let exists = std.sys.Fs.exists(path) ?? false
             if !exists {
                 return
             }
@@ -152,7 +158,7 @@ pub fn repair_ownership(path: str) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
 /// `sudo` resets the environment (and, on Linux, resets HOME to /root), so
 /// the user's identity is re-applied by `env` *after* sudo. That works with
 /// a stock sudoers file, where `-E` would be refused.
-pub fn elevate_args(exe: str, args: Vec<str>) -> Vec<str> needs { std.sys.Env } {
+priv fn elevate_args(exe: str, args: Vec<str>) -> Vec<str> needs { std.sys.Env } {
     let out = Vec.new<str>()
     out.push("sudo")
     out.push("env")

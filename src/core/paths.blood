@@ -87,7 +87,7 @@ pub fn settings_path() -> str needs { std.sys.Env } fails { PathError } {
 
 /// The materialized path of a built-in config:
 /// `<config>/builtin/<provider>/<proto>/<host>-<port>.ovpn`.
-pub fn builtin_config_path(
+priv fn builtin_config_path(
     provider: str,
     proto: str,
     host: str,

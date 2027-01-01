@@ -20,7 +20,7 @@ pub enum ShutdownReason {
 }
 
 /// A one-line description of a shutdown reason, for the CLI.
-pub fn reason_text(reason: ShutdownReason) -> str {
+priv fn reason_text(reason: ShutdownReason) -> str {
     match reason {
         .CtrlC => "interrupted"
         .Term => "terminated"
@@ -49,7 +49,7 @@ pub fn reason_of(signal: std.sys.Signal) -> ShutdownReason {
 
 /// The reason an optional watched signal means; a watch that ended without
 /// a signal reads as Ctrl+C, the reason the Rust fallback used.
-fn reason_of_opt(signal: Option<std.sys.Signal>) -> ShutdownReason {
+priv fn reason_of_opt(signal: Option<std.sys.Signal>) -> ShutdownReason {
     match signal {
         .Some(watched) => reason_of(watched)
         .None => .CtrlC
@@ -69,7 +69,7 @@ pub fn open_shutdown_watcher() -> Result<std.sys.SignalWatcher, str> needs { std
 }
 
 /// Wait for one shutdown signal on `watcher`, then close it.
-pub fn shutdown_reason(move watcher: std.sys.SignalWatcher) -> ShutdownReason
+priv fn shutdown_reason(move watcher: std.sys.SignalWatcher) -> ShutdownReason
     needs { std.sys.Signals } {
     let outcome = try std.sys.Signals.wait(watcher, .None)
     let reason = match outcome {

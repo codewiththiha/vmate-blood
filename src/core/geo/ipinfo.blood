@@ -34,12 +34,18 @@ pub struct IpInfoResponse {
 /// a network: a lite payload with both `country_code` and `country` must
 /// decode, and any parse failure yields `.None`.
 pub fn parse_country(json_text: str) -> Option<vmate_blood.core.country.CountryCode> {
-    let body = try { std.json.decode<IpInfoResponse>(json_text)? } catch { _ => { return .None } }
+    let body = try { std.json.decode<IpInfoResponse>(json_text)? } catch { e => {
+        let _e = e
+        return .None
+    } }
     let code = match body.country_code {
         .Some(c) => c
         .None => { return .None }
     }
-    let parsed = vmate_blood.core.country.parse(code) catch { _ => { return .None } }
+    let parsed = vmate_blood.core.country.parse(code) catch { e => {
+        let _e = e
+        return .None
+    } }
     .Some(parsed)
 }
 
@@ -62,11 +68,17 @@ pub fn lookup_country(ip: str, token: Option<str>) -> Option<vmate_blood.core.co
     let options = http.RequestOptions {
         timeout: .Some(http.ClientTimeout { connect_ms: 5_000u64, headers_ms: 5_000u64, total_ms: 5_000u64, idle_ms: 5_000u64 })
     }
-    let resp = http.Client.get(url, options) catch { _ => { return .None } }
+    let resp = http.Client.get(url, options) catch { e => {
+        let _e = e
+        return .None
+    } }
     if resp.status < 200u16 || resp.status >= 300u16 {
         return .None
     }
     let bytes = http.ClientResponse.bytes(resp)
-    let text = std.bytes.to_str(bytes) catch { _ => { return .None } }
+    let text = std.bytes.to_str(bytes) catch { e => {
+        let _e = e
+        return .None
+    } }
     parse_country(text)
 }

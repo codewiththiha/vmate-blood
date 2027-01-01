@@ -37,9 +37,7 @@ test "carried environment has no duplicate keys" {
 
 test "unprivileged process has no sudo identity" {
     provide { std.sys.Env.Fixed(test_env()), std.sys.Stdio.Capture } {
-        if !is_root() {
-            assert sudo_uid_gid().is_none()
-        }
+        assert sudo_uid_gid().is_none()
     }
 }
 
@@ -71,7 +69,7 @@ test "require root warns when elevation is disabled" {
             .Ok(note) => {
                 assert note.starts_with("warn:")
             }
-            .Err(_) => {}
+            .Err(_) => { std.test.fail_msg("expected elevation-disabled warning") }
         }
     }
 }
@@ -111,5 +109,7 @@ test "elevate args re-apply the carried environment" {
 test "repair ownership is a no-op without a sudo identity" {
     provide { std.sys.Env.Fixed(test_env()), std.sys.MemFs, std.sys.SystemProcess } {
         repair_ownership("/tmp/does-not-matter")
+        let exists = std.sys.Fs.exists("/tmp/does-not-matter") ?? false
+        assert !exists
     }
 }

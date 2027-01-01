@@ -118,7 +118,7 @@ fn finish(outcome: Result<(), str>) -> u8 needs { std.sys.Stdio } {
 }
 
 /// The stdout the capture layer holds.
-fn captured() -> str needs { std.sys.Stdio.CaptureControl, std.test.Asserts } {
+priv fn captured() -> str needs { std.sys.Stdio.CaptureControl, std.test.Asserts } {
     let got = try std.sys.Stdio.Capture.stdout_text()
     match got {
         .Ok(text) => text
@@ -128,12 +128,12 @@ fn captured() -> str needs { std.sys.Stdio.CaptureControl, std.test.Asserts } {
 }
 
 /// A fixed environment with a tester HOME.
-fn test_env() -> std.sys.EnvMap {
+priv fn test_env() -> std.sys.EnvMap {
     std.sys.EnvMap.from([("HOME", "/home/tester")]) ?? std.sys.EnvMap.empty()
 }
 
 /// A parsed command line with globals at their defaults.
-fn base_cli(move command: vmate_blood.cli.args.Command) -> vmate_blood.cli.args.Cli {
+priv fn base_cli(move command: vmate_blood.cli.args.Command) -> vmate_blood.cli.args.Cli {
     vmate_blood.cli.args.Cli {
         verbose: 0u32
         filter: Vec.new<str>()

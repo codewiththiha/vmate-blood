@@ -6,7 +6,10 @@
 namespace vmate_blood.core.ovpn.policy
 
 fn rejects(content: str, probe: bool) -> bool {
-    try { validate_content(content, probe)? } catch { _ => { return true } }
+    try { validate_content(content, probe)? } catch { e => {
+        let _e = e
+        return true
+    } }
     false
 }
 

@@ -44,7 +44,7 @@ fn test_env() -> std.sys.EnvMap {
 fn jp_filter() -> vmate_blood.core.filter.CountryFilter {
     let values = Vec.new<str>()
     values.push("JP")
-    vmate_blood.core.filter.from_args(values) catch { _ => { return vmate_blood.core.filter.new() } }
+    vmate_blood.core.filter.from_args(values) ?? vmate_blood.core.filter.new()
 }
 
 /// Settings with elevation disabled (warn and proceed under CI).
@@ -126,7 +126,10 @@ test "save-defaults: persists both scan and connect flags" {
             .Ok(()) => {}
             .Err(message) => { std.test.fail_msg("run failed: $message") }
         }
-        let path = vmate_blood.core.paths.settings_path() catch { _ => { "" } }
+        let path = vmate_blood.core.paths.settings_path() catch { e => {
+            std.test.fail_msg(vmate_blood.core.paths.error_text(e))
+            ""
+        } }
         assert path.contains("/home/tester/")
         let loaded = vmate_blood.core.settings.load_from(path.clone())
         assert loaded.max_workers == .Some(2u64)

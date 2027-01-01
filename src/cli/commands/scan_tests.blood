@@ -157,7 +157,7 @@ test "materialize: one file per remote and idempotent" {
             .Err(message) => { std.test.fail_msg("materialize failed: $message") }
         }
         let known = std.path.join(dir.clone(), "public-vpn-38.opengw.net-1195.ovpn")
-        let present = std.sys.Fs.exists(known) catch { _ => false }
+        let present = std.sys.Fs.exists(known) ?? false
         assert present
         let second = materialize_into(vmate_blood.core.builtin.Provider.VpnGate, vmate_blood.core.builtin.Proto.Udp, dir.clone())
         match second {
@@ -223,7 +223,7 @@ test "verbose progress: total, success and failed lines" {
 }
 
 test "run: save-defaults short-circuits without scanning" {
-    provide { std.os.ExitCleanup, std.os.Libc, std.sys.Signals.Live, terminal.HostSys, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, FakeTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+    provide { std.os.ExitCleanup, std.os.Libc, std.sys.Signals.Live, terminal.HostSys, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, FakeTester, vmate_blood.core.system.killer.ProcessKiller.Noop, vmate_blood.core.scan.report.ScanProgress.Silent } {
         let settings = test_settings("/tmp/vmateb-scan-save.db", true)
         let args = vmate_blood.cli.args.ScanArgs {
             dir: .None
@@ -243,13 +243,13 @@ test "run: save-defaults short-circuits without scanning" {
             .Err(message) => { std.test.fail_msg("run failed: $message") }
         }
         assert captured().contains("Saved scan defaults to /home/tester/")
-        let db_present = std.sys.Fs.exists("/tmp/vmateb-scan-save.db") catch { _ => false }
+        let db_present = std.sys.Fs.exists("/tmp/vmateb-scan-save.db") ?? false
         assert !db_present
     }
 }
 
 test "run: scans a directory and prints the report" {
-    provide { std.os.ExitCleanup, std.os.Libc, std.sys.Signals.Live, terminal.HostSys, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, FakeTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+    provide { std.os.ExitCleanup, std.os.Libc, std.sys.Signals.Live, terminal.HostSys, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, FakeTester, vmate_blood.core.system.killer.ProcessKiller.Noop, vmate_blood.core.scan.report.ScanProgress.Silent } {
         seed("/tmp/vmateb-scan-cmd", "jp_one.ovpn")
         seed("/tmp/vmateb-scan-cmd", "jp_fail.ovpn")
         let settings = test_settings("/tmp/vmateb-scan-cmd.db", false)
@@ -266,5 +266,27 @@ test "run: scans a directory and prints the report" {
         assert text.contains("Found total:   1\n")
         assert text.contains("Scanned:       2\n")
         assert text.contains("Saved to database: /tmp/vmateb-scan-cmd.db\n")
+    }
+}
+
+test "run: applies the configured OpenVPN binary and killall setting" {
+    provide { std.os.ExitCleanup, std.os.Libc, std.sys.Signals.Live, terminal.HostSys, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, vmate_blood.core.ovpn.process.VpnTester.Live, vmate_blood.core.system.killer.ProcessKiller.Noop, vmate_blood.core.system.killer.ProcessRegistry.Live, vmate_blood.core.scan.report.ScanProgress.Silent } {
+        std.sys.Fs.make_dir_all("/tmp/vmateb-scan-empty") ?? std.test.fail_msg("make empty scan dir")
+        let settings = vmate_blood.cli.settings.Settings {
+            db_path: "/tmp/vmateb-scan-empty.db"
+            openvpn_bin: "/tmp/fake-openvpn"
+            killall_enabled: true
+            no_elevate: false
+            ipinfo_token: .None
+            filter: vmate_blood.core.filter.new()
+            save_defaults: false
+        }
+        let outcome = run(settings, scan_args(.Some("/tmp/vmateb-scan-empty")), 0u64)
+        match outcome {
+            .Ok(()) => {}
+            .Err(message) => { std.test.fail_msg("run failed: $message") }
+        }
+        assert vmate_blood.core.ovpn.process.VpnTester.binary() == "/tmp/fake-openvpn"
+        assert vmate_blood.core.system.killer.ProcessKiller.killall_enabled()
     }
 }

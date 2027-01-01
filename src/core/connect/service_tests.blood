@@ -182,7 +182,7 @@ pub layer RecordingHost(move log: std.sync.Shared<std.sync.Mutex<HostLog>>): vma
 /// Whether `list` holds a line containing `needle`.
 fn any_contains(list: Vec<str>, needle: str) -> bool {
     for line in list {
-        if line.contains(needle.clone()) {
+        if line.contains(needle) {
             return true
         }
     }

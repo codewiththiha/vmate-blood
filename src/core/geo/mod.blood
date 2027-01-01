@@ -24,7 +24,10 @@ pub fn unknown_lookup() -> CountryLookup {
 /// Whether `path` lives under the builtin config dir (by location, not by
 /// existence), mirroring `builtin::is_builtin_path`.
 pub fn is_builtin_path(path: str) -> bool needs { std.sys.Env } {
-    let dir = vmate_blood.core.paths.builtin_dir() catch { _ => { return false } }
+    let dir = vmate_blood.core.paths.builtin_dir() catch { e => {
+        let _e = e
+        return false
+    } }
     is_builtin_path_in(path, dir)
 }
 
@@ -54,7 +57,10 @@ pub fn is_builtin_path_in(path: str, builtin: str) -> bool {
 /// VPN Gate names look like `vpngate_20260801_jp_...ovpn`; the heuristic
 /// scans underscore/hyphen/dot-delimited tokens of exactly two ASCII letters.
 pub fn country_from_filename(config_path: str) -> Option<vmate_blood.core.country.CountryCode> {
-    let name = std.path.file_name(config_path) catch { _ => { return .None } }
+    let name = std.path.file_name(config_path) catch { e => {
+        let _e = e
+        return .None
+    } }
     let name = std.text.ascii_lower_str(name)
     for chunk in std.text.split(name, "_") {
         for dash in std.text.split(chunk, "-") {
@@ -62,7 +68,10 @@ pub fn country_from_filename(config_path: str) -> Option<vmate_blood.core.countr
                 if token.len() != 2 {
                     continue
                 }
-                let parsed = vmate_blood.core.country.parse(token) catch { _ => { continue } }
+                let parsed = vmate_blood.core.country.parse(token) catch { e => {
+                    let _e = e
+                    continue
+                } }
                 return .Some(parsed)
             }
         }
@@ -72,7 +81,10 @@ pub fn country_from_filename(config_path: str) -> Option<vmate_blood.core.countr
 
 /// The first DNS address for `host`, or `.None` when resolution fails.
 pub fn resolve_ip(host: str) -> Option<str> needs { std.sys.Dns } {
-    let addrs = std.sys.Dns.resolve(host) catch { _ => { return .None } }
+    let addrs = std.sys.Dns.resolve(host) catch { e => {
+        let _e = e
+        return .None
+    } }
     if addrs.len() == 0 {
         return .None
     }
@@ -111,7 +123,7 @@ pub fn country_for_config(
 
 /// The builtin config dir, or an empty string when it cannot be resolved.
 fn builtin_dir_or_empty() -> str needs { std.sys.Env } {
-    vmate_blood.core.paths.builtin_dir() catch { _ => { return "" } }
+    vmate_blood.core.paths.builtin_dir() ?? ""
 }
 
 /// Resolve `config_path` to a country and its provenance, with the builtin
@@ -137,7 +149,10 @@ pub fn country_for_config_in(
         }
     }
 
-    let host = vmate_blood.core.ovpn.parser.parse_remote_host(config_path) catch { _ => { return unknown_lookup() } }
+    let host = vmate_blood.core.ovpn.parser.parse_remote_host(config_path) catch { e => {
+        let _e = e
+        return unknown_lookup()
+    } }
     let ip = match resolve_ip(host) {
         .Some(value) => value.clone()
         .None => { return unknown_lookup() }

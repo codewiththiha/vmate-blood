@@ -369,6 +369,6 @@ pub fn cleanup_all()
 
 /// Prevent the cleanup from killing anything. The process registry is cleared
 /// so the guard leaves no stale pids behind.
-pub fn disarm() needs { vmate_blood.core.system.killer.ProcessRegistry } {
+priv fn disarm() needs { vmate_blood.core.system.killer.ProcessRegistry } {
     ProcessRegistry.clear()
 }

@@ -33,7 +33,10 @@ pub fn file_name(candidate: Candidate) -> str {
     if path.is_empty() {
         return candidate.country.clone()
     }
-    let parent = std.path.parent(path.clone()) catch { _ => { return candidate.country.clone() } }
+    let parent = std.path.parent(path.clone()) catch { e => {
+        let _e = e
+        return candidate.country.clone()
+    } }
     if parent.is_empty() {
         return path
     }
@@ -62,7 +65,7 @@ pub struct ConnectQueue {
 
 /// A queue over `candidates` with a random shuffle seed.
 pub fn new(move candidates: Vec<Candidate>) -> ConnectQueue needs { std.sys.Random } {
-    let seed = std.rand.below(18446744073709551615u64) catch { _ => 0u64 }
+    let seed = std.rand.below(18446744073709551615u64) ?? 0u64
     seeded(move candidates, seed)
 }
 

@@ -411,7 +411,10 @@ pub fn is_builtin_path(path: str) -> bool needs { std.sys.Env } {
 /// The file stem of a final path component: name without its last
 /// extension (a leading dot is not an extension).
 fn file_stem_of(path: str) -> Option<str> {
-    let name = std.path.file_name(path) catch { _ => { return .None } }
+    let name = std.path.file_name(path) catch { e => {
+        let _e = e
+        return .None
+    } }
     let last = last_dot(name)
     match last {
         .Some(at) => {
@@ -460,14 +463,26 @@ pub fn builtin_from_path(path: str) -> Option<BuiltinConfig> needs { std.sys.Env
     if host.len() == 0 || port.len() == 0 || !is_digits(port) {
         return .None
     }
-    let proto_dir = std.path.parent(path) catch { _ => { return .None } }
-    let proto_name = std.path.file_name(proto_dir) catch { _ => { return .None } }
+    let proto_dir = std.path.parent(path) catch { e => {
+        let _e = e
+        return .None
+    } }
+    let proto_name = std.path.file_name(proto_dir) catch { e => {
+        let _e = e
+        return .None
+    } }
     let proto = match proto_from_name(proto_name) {
         .Some(p) => p
         .None => { return .None }
     }
-    let provider_dir = std.path.parent(proto_dir) catch { _ => { return .None } }
-    let provider_name_text = std.path.file_name(provider_dir) catch { _ => { return .None } }
+    let provider_dir = std.path.parent(proto_dir) catch { e => {
+        let _e = e
+        return .None
+    } }
+    let provider_name_text = std.path.file_name(provider_dir) catch { e => {
+        let _e = e
+        return .None
+    } }
     let provider = match provider_from_name(provider_name_text) {
         .Some(p) => p
         .None => { return .None }

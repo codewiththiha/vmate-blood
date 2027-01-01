@@ -17,7 +17,7 @@ pub fn materialize(cfg: vmate_blood.core.builtin.BuiltinConfig, dir: str) -> str
     repair_generated_directories(dir)?
     reject_symlink(path)?
     let content = vmate_blood.core.builtin.build_config(cfg)
-    let existing = std.sys.Fs.read(path) catch { _ => std.bytes.of_str("") }
+    let existing = std.sys.Fs.read(path) ?? std.bytes.of_str("")
     let wanted = std.bytes.of_str(content)
     let same = std.bytes.cmp(existing.view_of(), wanted.view_of()) == .Equal
     if same {
@@ -31,7 +31,10 @@ pub fn materialize(cfg: vmate_blood.core.builtin.BuiltinConfig, dir: str) -> str
 
 /// Refuse symlinks along the generated directories under the builtin root.
 fn repair_generated_directories(dir: str) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { StoreError } {
-    let root = vmate_blood.core.paths.builtin_dir() catch { _ => { return } }
+    let root = vmate_blood.core.paths.builtin_dir() catch { e => {
+        let _e = e
+        return
+    } }
     if !dir.starts_with(root) {
         return
     }
@@ -39,7 +42,10 @@ fn repair_generated_directories(dir: str) -> () needs { std.sys.Fs, std.sys.Env,
     while current.starts_with(root) {
         reject_symlink(current.clone())?
         vmate_blood.core.system.root.repair_ownership(current.clone())
-        let parent = std.path.parent(current) catch { _ => { return } }
+        let parent = std.path.parent(current) catch { e => {
+            let _e = e
+            return
+        } }
         if parent == current {
             return
         }
@@ -49,7 +55,10 @@ fn repair_generated_directories(dir: str) -> () needs { std.sys.Fs, std.sys.Env,
 
 /// Refuse a symlink at `path` itself.
 fn reject_symlink(path: str) -> () needs { std.sys.Fs } fails { StoreError } {
-    let stat = std.sys.Fs.lstat(path) catch { _ => { return } }
+    let stat = std.sys.Fs.lstat(path) catch { e => {
+        let _e = e
+        return
+    } }
     match stat.kind {
         .Symlink => fail .Symlink { path: path.clone() }
         _ => {}

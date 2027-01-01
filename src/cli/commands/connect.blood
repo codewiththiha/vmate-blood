@@ -124,7 +124,7 @@ fn reexecute_under_sudo() -> Result<(), str> needs { std.sys.Env, std.sys.ProcSy
         }
     }
     pairs.push(("VMATE_ELEVATED", "1"))
-    let env = std.sys.EnvMap.from(pairs.view_of()) catch { _ => { std.sys.EnvMap.empty() } }
+    let env = std.sys.EnvMap.from(pairs.view_of()) ?? std.sys.EnvMap.empty()
     let original = std.os.args()
     let exe = original.get_cloned(0) ?? "vmate-blood"
     let argv = Vec.new<str>()
@@ -156,7 +156,7 @@ pub fn build_queue(
     let candidates = Vec.new<vmate_blood.core.connect.queue.Candidate>()
     match args.config {
         .Some(raw) => {
-            let path = vmate_blood.core.paths.expand(raw.clone()) catch { _ => { raw.clone() } }
+            let path = vmate_blood.core.paths.expand(raw.clone()) ?? raw.clone()
             let locator = vmate_blood.core.geo.new_locator(settings.ipinfo_token.clone())
             let lookup = vmate_blood.core.geo.country_for_config(mut locator, mut repo, path.clone()) catch { e => { return .Err("$e") } }
             let country = vmate_blood.core.country.text(lookup.country)

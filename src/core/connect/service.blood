@@ -34,7 +34,7 @@ pub struct ConnectOptions {
 
 /// The default options: a 30 second handshake, a 30 second stability grace,
 /// two attempts per config, and no global sweep.
-pub fn default_options() -> ConnectOptions {
+priv fn default_options() -> ConnectOptions {
     ConnectOptions {
         connect_timeout_ns: 30000000000u64
         connect_stability_grace_ns: 30000000000u64
@@ -44,7 +44,7 @@ pub fn default_options() -> ConnectOptions {
 }
 
 /// How long the handshake may take.
-pub fn connect_timeout_ns(options: ConnectOptions) -> u64 {
+priv fn connect_timeout_ns(options: ConnectOptions) -> u64 {
     options.connect_timeout_ns
 }
 
@@ -54,12 +54,12 @@ pub fn connect_stability_grace_ns(options: ConnectOptions) -> u64 {
 }
 
 /// How many failed attempts a config is allowed.
-pub fn retry_count(options: ConnectOptions) -> u32 {
+priv fn retry_count(options: ConnectOptions) -> u32 {
     options.retry_count
 }
 
 /// Whether the global `killall -9 openvpn` sweep is enabled.
-pub fn killall_enabled(options: ConnectOptions) -> bool {
+priv fn killall_enabled(options: ConnectOptions) -> bool {
     options.killall_enabled
 }
 
@@ -308,9 +308,9 @@ fn run_queue(
                 return .Ok(())
             }
             let message = if reconnecting {
-                reconnect_message(candidate.country.clone())
+                reconnect_message(candidate.country)
             } else {
-                attempt_message(candidate.country.clone(), budget, last_reason.clone())
+                attempt_message(candidate.country, budget, last_reason.clone())
             }
             vmate_blood.core.connect.host.ConnectHost.status(vmate_blood.core.connect.state.ConnectionStatus {
                 connected: false
@@ -319,8 +319,8 @@ fn run_queue(
                 filter: ""
             })
             reconnecting = false
-            let args = vmate_blood.core.ovpn.process.connect_args(candidate.path.clone())
-            let spawned = vmate_blood.core.ovpn.process.spawn_openvpn(bin.clone(), args)
+            let args = vmate_blood.core.ovpn.process.connect_args(candidate.path)
+            let spawned = vmate_blood.core.ovpn.process.spawn_openvpn(bin, args)
             let handle = match spawned {
                 .Ok(child) => child
                 .Err(e) => {
@@ -381,7 +381,7 @@ fn run_queue(
                         }
                         .Ok(.Crashed { reason }) => {
                             let action = crash_action(stable, mut budget)
-                            repo_note_failure(repo, candidate.path.clone())
+                            repo_note_failure(repo, candidate.path)
                             last_reason = .Some(reason.clone())
                             match action {
                                 .Drop => {
@@ -389,7 +389,7 @@ fn run_queue(
                                     break
                                 }
                                 _ => {
-                                    vmate_blood.core.connect.host.ConnectHost.notify(retry_notice(reason.clone(), candidate.country.clone()))
+                                    vmate_blood.core.connect.host.ConnectHost.notify(retry_notice(reason.clone(), candidate.country))
                                 }
                             }
                         }
@@ -399,7 +399,7 @@ fn run_queue(
                     let reason = failure_reason(other)
                     vmate_blood.core.ovpn.process.kill_graceful(move handle)
                     vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
-                    repo_note_failure(repo, candidate.path.clone())
+                    repo_note_failure(repo, candidate.path)
                     last_reason = .Some(reason.clone())
                     let action = attempt_action(other, mut budget)
                     match action {
@@ -408,7 +408,7 @@ fn run_queue(
                             break
                         }
                         _ => {
-                            vmate_blood.core.connect.host.ConnectHost.notify(retry_notice(reason.clone(), candidate.country.clone()))
+                            vmate_blood.core.connect.host.ConnectHost.notify(retry_notice(reason.clone(), candidate.country))
                         }
                     }
                 }
@@ -513,7 +513,7 @@ fn monitor_connected(
             .Some(.Next) => { return .Ok(.Next) }
             .Some(.Reconnect) => { return .Ok(.Reconnect) }
             .Some(.Quit) => { return .Ok(.Quit) }
-            .Some(.CopyPath) => { vmate_blood.core.connect.host.ConnectHost.copy(candidate.path.clone()) }
+            .Some(.CopyPath) => { vmate_blood.core.connect.host.ConnectHost.copy(candidate.path) }
             .Some(.Help) => { vmate_blood.core.connect.host.ConnectHost.notify(vmate_blood.core.connect.session.help_text()) }
             _ => {}
         }
@@ -548,21 +548,30 @@ fn repo_drop(
 /// Mark a candidate manually skipped, keeping its history row.
 fn repo_mark_skipped(repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>, id: i64) needs { std.sys.Fs } {
     std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, ()>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
-        vmate_blood.core.db.repo.mark_skipped(mut handle, id) catch { _ => { return } }
+        vmate_blood.core.db.repo.mark_skipped(mut handle, id) catch { e => {
+            let _e = e
+            return
+        } }
     })
 }
 
 /// Bump a candidate's failure counters after a failed attempt.
 fn repo_note_failure(repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>, path: str) needs { std.sys.Fs } {
     std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, ()>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
-        vmate_blood.core.db.repo.note_connect_failure(mut handle, path.clone()) catch { _ => { return } }
+        vmate_blood.core.db.repo.note_connect_failure(mut handle, path.clone()) catch { e => {
+            let _e = e
+            return
+        } }
     })
 }
 
 /// Delete a candidate's history row entirely.
 fn repo_delete(repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>, path: str) needs { std.sys.Fs } {
     std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, ()>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
-        vmate_blood.core.db.repo.delete_config_by_path(mut handle, path.clone()) catch { _ => { return } }
+        vmate_blood.core.db.repo.delete_config_by_path(mut handle, path.clone()) catch { e => {
+            let _e = e
+            return
+        } }
     })
 }
 
@@ -572,17 +581,23 @@ fn repo_delete(repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Rep
 /// read, and the country is re-validated from the candidate text: exactly
 /// the original's `record_connected`.
 fn repo_record_connected(repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>, candidate: vmate_blood.core.connect.queue.Candidate) needs { std.sys.Fs } {
-    let sha = vmate_blood.core.hash.sha256_file(candidate.path.clone()) catch { _ => { vmate_blood.core.hash.sha256_str(candidate.path.clone()) } }
+    let sha = vmate_blood.core.hash.sha256_file(candidate.path.clone()) ?? vmate_blood.core.hash.sha256_str(candidate.path.clone())
     let remote = remote_host_of(candidate.path.clone())
     let country = vmate_blood.core.country.text(vmate_blood.core.country.parse_or_unknown(candidate.country.clone()))
     let source = vmate_blood.core.db.models.source_text(vmate_blood.core.db.models.CountrySource.Unknown)
     std.sync.Shared.with_mutex<vmate_blood.core.db.repo.Repo, ()>(repo, |mut handle: vmate_blood.core.db.repo.Repo| {
-        let _ = vmate_blood.core.db.repo.record_success(mut handle, candidate.path.clone(), sha.clone(), remote.clone(), country.clone(), source.clone()) catch { _ => { return } }
+        let _ = vmate_blood.core.db.repo.record_success(mut handle, candidate.path.clone(), sha.clone(), remote.clone(), country.clone(), source.clone()) catch { e => {
+            let _e = e
+            return
+        } }
     })
 }
 
 /// The remote host of the config at `path`, when it has one.
 fn remote_host_of(path: str) -> Option<str> needs { std.sys.Fs } {
-    let host = vmate_blood.core.ovpn.parser.parse_remote_host(path) catch { _ => { return .None } }
+    let host = vmate_blood.core.ovpn.parser.parse_remote_host(path) catch { e => {
+        let _e = e
+        return .None
+    } }
     .Some(host)
 }

@@ -88,7 +88,7 @@ fn draw_line(line: str) needs { std.os.Libc } {
     payload.push(27u8)
     payload.push(91u8)
     payload.push(75u8)
-    std.os.eprint(std.text.from_utf8_lossy(payload.view_of())) catch { _ => { } }
+    std.os.eprint(std.text.from_utf8_lossy(payload.view_of())) ?? ()
 }
 
 /// The bar reporter: counts updates redraw the line; success/failure

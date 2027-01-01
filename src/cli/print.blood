@@ -9,7 +9,7 @@ namespace vmate_blood.cli.print
 
 /// Write `text` to stdout, dropping any write failure.
 pub fn out(text: str) -> () needs { std.sys.Stdio } {
-    std.sys.Stdio.write_out(text) catch { _ => { } }
+    std.sys.Stdio.write_out(text) ?? ()
 }
 
 /// Write `text` plus a newline to stdout.

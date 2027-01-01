@@ -300,7 +300,7 @@ pub fn open_state(move filter: str, verbose: bool) -> (std.sync.Shared<std.sync.
 
 /// A headless set of cells (no host): draws paint into the runtime only,
 /// so tests can capture frames without a terminal.
-pub fn headless_state(move filter: str, verbose: bool) -> (std.sync.Shared<std.sync.Mutex<ConnectState>>, std.sync.Shared<std.sync.Mutex<Option<terminal.Host>>>, std.sync.Shared<std.sync.Mutex<Option<terminal.Screen>>>, std.sync.Shared<std.sync.Mutex<tui.Runtime<u8>>>) {
+priv fn headless_state(move filter: str, verbose: bool) -> (std.sync.Shared<std.sync.Mutex<ConnectState>>, std.sync.Shared<std.sync.Mutex<Option<terminal.Host>>>, std.sync.Shared<std.sync.Mutex<Option<terminal.Screen>>>, std.sync.Shared<std.sync.Mutex<tui.Runtime<u8>>>) {
     let caps = terminal.caps_for_env("xterm-256color", "truecolor", .None, .None, false)
     let rt = tui.Runtime.new<u8>(80u16, 24u16, .Dark, caps, tui.RunConfig {})
     let state = std.sync.Shared.new_mutex(new_state(filter, verbose))

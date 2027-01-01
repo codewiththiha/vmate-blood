@@ -43,7 +43,10 @@ pub fn discover_configs(dir: str) -> Vec<str> needs { std.sys.Fs } {
 
 /// Walk `dir` appending matching config paths to `out`.
 fn walk_dir(dir: str, mut out: Vec<str>) needs { std.sys.Fs } {
-    let entries = std.sys.Fs.list(dir) catch { _ => { return } }
+    let entries = std.sys.Fs.list(dir) catch { e => {
+        let _e = e
+        return
+    } }
     for entry in entries {
         let full = std.path.join(dir, entry.name.clone())
         match entry.kind {
@@ -151,7 +154,7 @@ pub fn connect_outcome_of(line: str) -> Option<ConnectOutcome> {
 
 /// Drive the test monitor over a finite script of lines (tests and the
 /// pipe reader's non-blocking path share this shape).
-pub fn monitor_collected(lines: Vec<str>) -> MonitorOutcome {
+priv fn monitor_collected(lines: Vec<str>) -> MonitorOutcome {
     for line in lines {
         match test_outcome_of(line) {
             .Some(outcome) => { return outcome }
@@ -163,7 +166,7 @@ pub fn monitor_collected(lines: Vec<str>) -> MonitorOutcome {
 
 /// Map a connect-side verdict onto the handshake outcome, applying the
 /// user-requested exits at the same points the original `select!` did.
-pub fn connect_outcome_with_user(
+priv fn connect_outcome_with_user(
     line: Option<str>,
     next_requested: bool,
     quit_requested: bool,
@@ -255,11 +258,17 @@ pub fn pid(handle: OpenVpnHandle) -> u32 {
 /// The trailing partial line waits for the next read, so a line split across
 /// two reads is still delivered whole.
 pub fn read_lines(mut handle: OpenVpnHandle, timeout_ns: u64) -> Vec<str> {
-    let read = std.sys.IoChild.read_stdout_within(mut handle.child, mut handle.buffer, timeout_ns) catch { _ => { return Vec.new<str>() } }
+    let read = std.sys.IoChild.read_stdout_within(mut handle.child, mut handle.buffer, timeout_ns) catch { e => {
+        let _e = e
+        return Vec.new<str>()
+    } }
     if read == 0u64 {
         return Vec.new<str>()
     }
-    let fresh = handle.buffer.to_str() catch { _ => { return Vec.new<str>() } }
+    let fresh = handle.buffer.to_str() catch { e => {
+        let _e = e
+        return Vec.new<str>()
+    } }
     handle.buffer.clear()
     let text = std.text.join([handle.pending.clone(), fresh.clone()], "")
     let parts = text.split("\n")
@@ -278,7 +287,10 @@ pub fn read_lines(mut handle: OpenVpnHandle, timeout_ns: u64) -> Vec<str> {
 
 /// Whether the process has already stopped.
 pub fn ensure_stopped(mut handle: OpenVpnHandle) -> bool needs { std.sys.Process } {
-    let outcome = std.sys.IoChild.try_wait(mut handle.child) catch { _ => { return true } }
+    let outcome = std.sys.IoChild.try_wait(mut handle.child) catch { e => {
+        let _e = e
+        return true
+    } }
     match outcome {
         .Some(_) => true
         .None => false
@@ -318,7 +330,10 @@ fn signal_and_reap(move handle: OpenVpnHandle, grace_ns: u64)
     } {
     let child_pid = handle.pid
     vmate_blood.core.system.killer.kill_process_tree_with_grace(child_pid, grace_ns)
-    let outcome = std.sys.IoChild.close_exit(move handle.child) catch { _ => { return } }
+    let outcome = std.sys.IoChild.close_exit(move handle.child) catch { e => {
+        let _e = e
+        return
+    } }
     let _ = outcome
 }
 
