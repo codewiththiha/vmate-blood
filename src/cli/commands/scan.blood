@@ -150,6 +150,7 @@ pub fn pipeline(
     vmate_blood.core.ovpn.process.VpnTester.set_binary(settings.openvpn_bin)
     vmate_blood.core.system.killer.ProcessKiller.set_killall_enabled(settings.killall_enabled)
     let us = vmate_blood.core.settings.load()
+    let explicit_workers = args.max.is_some()
     let resolved = resolve_defaults(args, us)
     let dir = match args.dir {
         .Some(found) => found.clone()
@@ -172,6 +173,7 @@ pub fn pipeline(
         limit: resolved.1
         timeout_ms: resolved.2 * 1000u64
         workers: resolved.0
+        explicit_workers: explicit_workers
         modify: args.modify
         backup: args.backup
         no_save: args.no_save
@@ -208,6 +210,7 @@ pub fn pipeline(
                     .None => Result<vmate_blood.core.scan.report.ScanReport, str>.Err("scan input unavailable")
                 }
             }
+            // Unblocked cancel-listener: main fiber polls, halts at once.
             loop {
                 if std.tasks.Task.is_finished(task) {
                     break
@@ -242,19 +245,9 @@ pub fn pipeline(
         }
         .Ok(found) => found
     }
-    let report = if std.tasks.CancelToken.is_cancelled(token) {
+    // A cancel ends the scan but keeps matches found before it (not dropped).
+    if std.tasks.CancelToken.is_cancelled(token) {
         vmate_blood.cli.print.out("Scan cancelled; disconnected all probes.\n")
-        vmate_blood.core.scan.report.ScanReport {
-            scanned: report.scanned
-            tested: report.tested
-            success: report.success
-            matched: 0u64
-            matched_configs: Vec.new<vmate_blood.core.scan.report.ScanMatch>()
-            saved_to_db: report.saved_to_db
-            filter: report.filter.clone()
-        }
-    } else {
-        report
     }
     print_report(report, settings.db_path)
     match args.export {

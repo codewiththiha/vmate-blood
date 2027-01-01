@@ -19,6 +19,9 @@ pub struct ScanOptions {
     limit: u64
     timeout_ms: u64
     workers: u64
+    /// Whether `workers` came from an explicit `--max` and must be honored
+    /// exactly (skipping the descriptor-budget cap).
+    explicit_workers: bool
     modify: bool
     backup: bool
     no_save: bool

@@ -25,6 +25,7 @@ test "scan: report sorts matches by path" {
         limit: 5u64
         timeout_ms: 15000u64
         workers: 4u64
+        explicit_workers: false
         modify: false
         backup: false
         no_save: false
@@ -50,6 +51,7 @@ test "scan: report keeps no_save flag" {
         limit: 5u64
         timeout_ms: 15000u64
         workers: 4u64
+        explicit_workers: false
         modify: false
         backup: false
         no_save: true

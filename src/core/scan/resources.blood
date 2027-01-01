@@ -2,7 +2,10 @@
 /// mirroring `scan/resources.rs`.
 ///
 /// Each probe needs descriptors for the child process, its pipes and the
-/// config file; a conservative division keeps headroom for the runtime.
+/// config file; a conservative division keeps headroom for the runtime. An
+/// explicit `--max` request is honored as given: the user asked for that
+/// concurrency on purpose, so the descriptor cap is not applied to it (only
+/// the default and settings-derived request is bounded).
 namespace vmate_blood.core.scan.resources
 
 /// Reserved descriptors always left free for the runtime and stdio.
@@ -32,8 +35,17 @@ pub fn cap_workers(requested: u64, soft: u64) -> u64 {
 }
 
 /// The concurrency for `requested` workers under the live process limit.
-pub fn workers(requested: u64) -> u64 needs { std.os.Libc } {
+///
+/// `explicit` is true when the request came from an explicit `--max`: such a
+/// request is honored exactly, so an explicit `--max 500` runs all configs at
+/// once instead of being throttled by the descriptor budget. A default or
+/// settings-derived request keeps the conservative descriptor cap.
+pub fn workers(requested: u64, explicit: bool) -> u64 needs { std.os.Libc } {
+    let asked = if requested < 1u64 { 1u64 } else { requested }
+    if explicit {
+        return asked
+    }
     let soft = std.os.nofile_soft_limit()
     let limit = if soft == 0u64 { FALLBACK_SOFT } else { soft }
-    cap_workers(requested, limit)
+    cap_workers(asked, limit)
 }

@@ -96,6 +96,7 @@ fn options(
         limit: limit
         timeout_ms: 15000u64
         workers: 2u64
+        explicit_workers: false
         modify: false
         backup: false
         no_save: no_save
