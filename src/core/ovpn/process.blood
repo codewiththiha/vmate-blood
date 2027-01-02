@@ -582,15 +582,36 @@ pub enum SpawnedProbe {
 /// that receive a Real variant they don't expect, and by drain paths.
 pub fn spawned_probe_discard(move probe: SpawnedProbe)
     needs {
-        vmate_blood.core.system.killer.ProcessKiller,
-        vmate_blood.core.system.killer.ProcessRegistry,
-        std.sys.Clock,
-        std.sys.Process,
-    } {
+    vmate_blood.core.system.killer.ProcessKiller,
+    vmate_blood.core.system.killer.ProcessRegistry,
+    std.sys.Clock,
+    std.sys.Process,
+} {
     match move probe {
         .Real(handle, _config_path, _timeout_ns) => {
             let child_pid = pid(handle)
             kill_graceful(move handle)
+            vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
+        }
+        .Dummy(_expected, _timeout_ns) => {
+        }
+    }
+}
+
+/// Consume a SpawnedProbe, killing any real process immediately (no grace).
+/// Used by the cancel path: when a scan is cancelled, all already-spawned
+/// probes must be killed at once, not waited out one by one.
+pub fn spawned_probe_kill_now(move probe: SpawnedProbe)
+    needs {
+    vmate_blood.core.system.killer.ProcessKiller,
+    vmate_blood.core.system.killer.ProcessRegistry,
+    std.sys.Clock,
+    std.sys.Process,
+} {
+    match move probe {
+        .Real(handle, _config_path, _timeout_ns) => {
+            let child_pid = pid(handle)
+            kill_now(move handle)
             vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
         }
         .Dummy(_expected, _timeout_ns) => {
