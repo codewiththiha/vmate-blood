@@ -11,7 +11,8 @@ namespace vmate_blood.core.scan.service
 ///
 /// A path whose name holds `fail` fails its handshake, a path whose name
 /// holds `boom` fails fatally, and every other path succeeds.
-pub layer ScriptedTester: vmate_blood.core.ovpn.process.VpnTester {
+pub layer ScriptedTester: vmate_blood.core.ovpn.process.VpnTester
+    needs { std.sys.Process, vmate_blood.core.system.killer.ProcessKiller, vmate_blood.core.system.killer.ProcessRegistry, std.sys.Clock } {
     fn probe(
         config_path: str,
         timeout_ns: u64,
@@ -24,6 +25,30 @@ pub layer ScriptedTester: vmate_blood.core.ovpn.process.VpnTester {
             return .Ok(false)
         }
         .Ok(true)
+    }
+
+    fn spawn(
+        config_path: str,
+        timeout_ns: u64,
+    ) -> Result<vmate_blood.core.ovpn.process.SpawnedProbe, vmate_blood.core.ovpn.process.TestError> {
+        if config_path.contains("boom") {
+            return .Err(.Local { message: "scripted fatal failure" })
+        }
+        let expected = if config_path.contains("fail") { 0u64 } else { 1u64 }
+        .Ok(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, timeout_ns))
+    }
+
+    fn monitor(
+        move spawned: vmate_blood.core.ovpn.process.SpawnedProbe,
+        cancel: std.tasks.CancelToken,
+    ) -> Result<bool, vmate_blood.core.ovpn.process.TestError> {
+        match move spawned {
+            .Dummy(expected, _timeout_ns) => .Ok(expected != 0u64),
+            .Real(h, c, t) => {
+                vmate_blood.core.ovpn.process.spawned_probe_discard(vmate_blood.core.ovpn.process.SpawnedProbe.Real(h, c, t))
+                .Ok(false)
+            }
+        }
     }
 
     fn binary() -> str {
@@ -44,10 +69,11 @@ pub struct ConcurrencyState {
 /// A tester that tracks how many probes run at once.
 ///
 /// Each probe increments `current`, updates `max`, sleeps briefly so other
-/// forks overlap, then decrements. Used to prove an explicit `--max` uses
-/// the maximum concurrency Blood allows (PAR_MAX_RUNS = 64) and that all
-/// configs are still processed, not silently dropped or under-parallelized.
-pub layer ConcurrencyTester(move state: std.sync.Shared<std.sync.Mutex<ConcurrencyState>>): vmate_blood.core.ovpn.process.VpnTester needs { std.tasks.Tasks } {
+/// forks overlap, then decrements. Used to prove an explicit `--max` runs
+/// at the requested concurrency via scope(max_concurrency), which has no
+/// 64-worker cap (unlike for_n_bounded), and that all configs are
+/// processed, not silently dropped or under-parallelized.
+pub layer ConcurrencyTester(move state: std.sync.Shared<std.sync.Mutex<ConcurrencyState>>): vmate_blood.core.ovpn.process.VpnTester needs { std.sys.Process, std.sys.Clock, vmate_blood.core.system.killer.ProcessKiller, vmate_blood.core.system.killer.ProcessRegistry, std.tasks.Tasks } {
     fn probe(
         config_path: str,
         timeout_ns: u64,
@@ -69,6 +95,45 @@ pub layer ConcurrencyTester(move state: std.sync.Shared<std.sync.Mutex<Concurren
         .Ok(true)
     }
 
+    fn spawn(
+        config_path: str,
+        timeout_ns: u64,
+    ) -> Result<vmate_blood.core.ovpn.process.SpawnedProbe, vmate_blood.core.ovpn.process.TestError> {
+        std.sync.Shared.with_mutex<ConcurrencyState, ()>(state, |mut s: ConcurrencyState| {
+            s.current = s.current + 1u64
+            if s.current > s.max {
+                s.max = s.current
+            }
+        })
+        let expected = 1u64
+        .Ok(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, timeout_ns))
+    }
+
+    fn monitor(
+        move spawned: vmate_blood.core.ovpn.process.SpawnedProbe,
+        cancel: std.tasks.CancelToken,
+    ) -> Result<bool, vmate_blood.core.ovpn.process.TestError> {
+        match move spawned {
+            .Dummy(expected, _timeout_ns) => {
+                if std.tasks.CancelToken.is_cancelled(cancel) {
+                    std.sync.Shared.with_mutex<ConcurrencyState, ()>(state, |mut s: ConcurrencyState| {
+                        s.current = s.current - 1u64
+                    })
+                    return .Ok(false)
+                }
+                std.tasks.sleep(std.time.millis(20i64)) ?? ()
+                std.sync.Shared.with_mutex<ConcurrencyState, ()>(state, |mut s: ConcurrencyState| {
+                    s.current = s.current - 1u64
+                })
+                .Ok(expected != 0u64)
+            }
+            .Real(h, c, t) => {
+                vmate_blood.core.ovpn.process.spawned_probe_discard(vmate_blood.core.ovpn.process.SpawnedProbe.Real(h, c, t))
+                .Ok(false)
+            }
+        }
+    }
+
     fn binary() -> str {
         "concurrency"
     }
@@ -78,7 +143,7 @@ pub layer ConcurrencyTester(move state: std.sync.Shared<std.sync.Mutex<Concurren
 }
 
 /// A tester that blocks briefly per probe, so a cancel can interrupt mid-scan.
-pub layer BlockingTester: vmate_blood.core.ovpn.process.VpnTester needs { std.tasks.Tasks } {
+pub layer BlockingTester: vmate_blood.core.ovpn.process.VpnTester needs { std.sys.Process, std.sys.Clock, vmate_blood.core.system.killer.ProcessKiller, vmate_blood.core.system.killer.ProcessRegistry, std.tasks.Tasks } {
     fn probe(
         config_path: str,
         timeout_ns: u64,
@@ -95,6 +160,39 @@ pub layer BlockingTester: vmate_blood.core.ovpn.process.VpnTester needs { std.ta
             return .Ok(false)
         }
         .Ok(true)
+    }
+
+    fn spawn(
+        config_path: str,
+        timeout_ns: u64,
+    ) -> Result<vmate_blood.core.ovpn.process.SpawnedProbe, vmate_blood.core.ovpn.process.TestError> {
+        if config_path.contains("boom") {
+            return .Err(.Local { message: "scripted fatal failure" })
+        }
+        let expected = 1u64
+        .Ok(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, timeout_ns))
+    }
+
+    fn monitor(
+        move spawned: vmate_blood.core.ovpn.process.SpawnedProbe,
+        cancel: std.tasks.CancelToken,
+    ) -> Result<bool, vmate_blood.core.ovpn.process.TestError> {
+        match move spawned {
+            .Dummy(expected, _timeout_ns) => {
+                if std.tasks.CancelToken.is_cancelled(cancel) {
+                    return .Ok(false)
+                }
+                std.tasks.sleep(std.time.millis(50i64)) ?? ()
+                if std.tasks.CancelToken.is_cancelled(cancel) {
+                    return .Ok(false)
+                }
+                .Ok(expected != 0u64)
+            }
+            .Real(h, c, t) => {
+                vmate_blood.core.ovpn.process.spawned_probe_discard(vmate_blood.core.ovpn.process.SpawnedProbe.Real(h, c, t))
+                .Ok(false)
+            }
+        }
     }
 
     fn binary() -> str {
@@ -202,7 +300,7 @@ fn stored(
 }
 
 test "scan: a failed probe is counted and stored" {
-    provide { std.os.Libc, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+    provide { std.os.Libc, std.sys.SystemProcess, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
         seed("/tmp/scan_fail", "jp_fail.ovpn")
         let repo = vmate_blood.core.db.repo.open_memory()?
         let cell = std.sync.Shared.new_mutex<vmate_blood.core.db.repo.Repo>(repo)
@@ -228,7 +326,7 @@ test "scan: a failed probe is counted and stored" {
 }
 
 test "scan: successes are stored and matched" {
-    provide { std.os.Libc, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+    provide { std.os.Libc, std.sys.SystemProcess, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
         seed("/tmp/scan_ok", "jp_one.ovpn")
         seed("/tmp/scan_ok", "jp_two.ovpn")
         let repo = vmate_blood.core.db.repo.open_memory()?
@@ -254,7 +352,7 @@ test "scan: successes are stored and matched" {
 }
 
 test "scan: the filter limits the report but not the database" {
-    provide { std.os.Libc, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+    provide { std.os.Libc, std.sys.SystemProcess, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
         seed("/tmp/scan_filter", "jp_one.ovpn")
         seed("/tmp/scan_filter", "kr_two.ovpn")
         let repo = vmate_blood.core.db.repo.open_memory()?
@@ -278,7 +376,7 @@ test "scan: the filter limits the report but not the database" {
 }
 
 test "scan: the limit caps the matches" {
-    provide { std.os.Libc, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+    provide { std.os.Libc, std.sys.SystemProcess, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
         seed("/tmp/scan_limit", "jp_one.ovpn")
         seed("/tmp/scan_limit", "jp_two.ovpn")
         let repo = vmate_blood.core.db.repo.open_memory()?
@@ -300,7 +398,7 @@ test "scan: the limit caps the matches" {
 }
 
 test "scan: no_save keeps the database empty" {
-    provide { std.os.Libc, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+    provide { std.os.Libc, std.sys.SystemProcess, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
         seed("/tmp/scan_nosave", "jp_one.ovpn")
         seed("/tmp/scan_nosave", "jp_fail.ovpn")
         let repo = vmate_blood.core.db.repo.open_memory()?
@@ -324,7 +422,7 @@ test "scan: no_save keeps the database empty" {
 }
 
 test "scan: a fatal tester error ends the scan" {
-    provide { std.os.Libc, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+    provide { std.os.Libc, std.sys.SystemProcess, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
         seed("/tmp/scan_fatal", "jp_boom.ovpn")
         let repo = vmate_blood.core.db.repo.open_memory()?
         let cell = std.sync.Shared.new_mutex<vmate_blood.core.db.repo.Repo>(repo)
@@ -342,7 +440,7 @@ test "scan: a fatal tester error ends the scan" {
 }
 
 test "scan: progress reports every event" {
-    provide { std.os.Libc, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester } {
+    provide { std.os.Libc, std.sys.SystemProcess, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTester } {
         seed("/tmp/scan_progress", "jp_one.ovpn")
         seed("/tmp/scan_progress", "jp_fail.ovpn")
         let repo = vmate_blood.core.db.repo.open_memory()?
@@ -372,8 +470,8 @@ test "scan: progress reports every event" {
 }
 
 test "scan: explicit --max uses max concurrency, processes all" {
-    provide { std.os.Libc, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), vmate_blood.core.scan.report.ScanProgress.Silent } {
-        // 70 configs, --max 70: Blood caps at 64, uses 64, processes all 70.
+    provide { std.os.Libc, std.sys.SystemProcess, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live, std.tasks.PoolTasks, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), vmate_blood.core.scan.report.ScanProgress.Silent } {
+        // 70 configs, --max 70: scope has no 64 cap, all run concurrently.
         let dir = "/tmp/scan_max"
         let i = 0u64
         while i < 70u64 {
@@ -407,14 +505,14 @@ test "scan: explicit --max uses max concurrency, processes all" {
             }
         }
         let max_seen = std.sync.Shared.with_mutex<ConcurrencyState, u64>(concurrency, |mut s: ConcurrencyState| s.max)
-        assert max_seen == 64u64
+        assert max_seen == 70u64
         std.sync.Shared.release_mutex_with(move cell) { move v => { vmate_blood.core.db.repo.close(move v) } }
         std.sync.Shared.release_mutex_with(move concurrency) { move v => { let _ = v } }
     }
 }
 
 test "scan: cancel stops the scan promptly" {
-    provide { std.os.Libc, std.tasks.Tasks.Deterministic, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), BlockingTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+    provide { std.os.Libc, std.sys.SystemProcess, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live, std.tasks.Tasks.Deterministic, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), BlockingTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
         seed("/tmp/scan_cancel", "jp_one.ovpn")
         seed("/tmp/scan_cancel", "jp_two.ovpn")
         seed("/tmp/scan_cancel", "jp_three.ovpn")
@@ -455,7 +553,7 @@ test "scan: cancel stops the scan promptly" {
 }
 
 test "scan: configs found before cancel are saved, not dropped" {
-    provide { std.os.Libc, std.tasks.Tasks.Deterministic, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), BlockingTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
+    provide { std.os.Libc, std.sys.SystemProcess, vmate_blood.core.system.killer.ProcessKiller.Real, vmate_blood.core.system.killer.ProcessRegistry.Live, std.tasks.Tasks.Deterministic, std.sys.MemFs, std.sys.Random.Fixed, std.sys.Env.Fixed(test_env()), std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), BlockingTester, vmate_blood.core.scan.report.ScanProgress.Silent } {
         seed("/tmp/scan_savecancel", "jp_one.ovpn")
         seed("/tmp/scan_savecancel", "jp_two.ovpn")
         seed("/tmp/scan_savecancel", "jp_three.ovpn")

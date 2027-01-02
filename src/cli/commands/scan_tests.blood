@@ -5,7 +5,8 @@
 namespace vmate_blood.cli.commands.scan
 
 /// A tester that answers from the config path instead of running OpenVPN.
-pub layer FakeTester: vmate_blood.core.ovpn.process.VpnTester {
+pub layer FakeTester: vmate_blood.core.ovpn.process.VpnTester
+    needs { std.sys.Process, vmate_blood.core.system.killer.ProcessKiller, vmate_blood.core.system.killer.ProcessRegistry, std.sys.Clock } {
     fn probe(
         config_path: str,
         timeout_ns: u64,
@@ -18,6 +19,30 @@ pub layer FakeTester: vmate_blood.core.ovpn.process.VpnTester {
             return .Ok(false)
         }
         .Ok(true)
+    }
+
+    fn spawn(
+        config_path: str,
+        timeout_ns: u64,
+    ) -> Result<vmate_blood.core.ovpn.process.SpawnedProbe, vmate_blood.core.ovpn.process.TestError> {
+        if config_path.contains("boom") {
+            return .Err(.Local { message: "scripted fatal failure" })
+        }
+        let expected = if config_path.contains("fail") { 0u64 } else { 1u64 }
+        .Ok(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, timeout_ns))
+    }
+
+    fn monitor(
+        move spawned: vmate_blood.core.ovpn.process.SpawnedProbe,
+        cancel: std.tasks.CancelToken,
+    ) -> Result<bool, vmate_blood.core.ovpn.process.TestError> {
+        match move spawned {
+            .Dummy(expected, _timeout_ns) => .Ok(expected != 0u64),
+            .Real(h, c, t) => {
+                vmate_blood.core.ovpn.process.spawned_probe_discard(vmate_blood.core.ovpn.process.SpawnedProbe.Real(h, c, t))
+                .Ok(false)
+            }
+        }
     }
 
     fn binary() -> str {
@@ -223,7 +248,7 @@ test "verbose progress: total, success and failed lines" {
 }
 
 test "run: save-defaults short-circuits without scanning" {
-    provide { std.os.ExitCleanup, std.os.Libc, std.sys.Signals.Live, terminal.HostSys, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, FakeTester, vmate_blood.core.system.killer.ProcessKiller.Noop, vmate_blood.core.scan.report.ScanProgress.Silent } {
+    provide { std.os.ExitCleanup, std.os.Libc, std.sys.Signals.Live, terminal.HostSys, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, FakeTester, vmate_blood.core.system.killer.ProcessKiller.Noop, vmate_blood.core.system.killer.ProcessRegistry.Live, vmate_blood.core.scan.report.ScanProgress.Silent } {
         let settings = test_settings("/tmp/vmateb-scan-save.db", true)
         let args = vmate_blood.cli.args.ScanArgs {
             dir: .None
@@ -249,7 +274,7 @@ test "run: save-defaults short-circuits without scanning" {
 }
 
 test "run: scans a directory and prints the report" {
-    provide { std.os.ExitCleanup, std.os.Libc, std.sys.Signals.Live, terminal.HostSys, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, FakeTester, vmate_blood.core.system.killer.ProcessKiller.Noop, vmate_blood.core.scan.report.ScanProgress.Silent } {
+    provide { std.os.ExitCleanup, std.os.Libc, std.sys.Signals.Live, terminal.HostSys, std.sys.MemFs, std.sys.Env.Fixed(test_env()), std.sys.SystemProcess, std.sys.Random.Fixed, std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Dns.Memory, http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.PoolTasks, FakeTester, vmate_blood.core.system.killer.ProcessKiller.Noop, vmate_blood.core.system.killer.ProcessRegistry.Live, vmate_blood.core.scan.report.ScanProgress.Silent } {
         seed("/tmp/vmateb-scan-cmd", "jp_one.ovpn")
         seed("/tmp/vmateb-scan-cmd", "jp_fail.ovpn")
         let settings = test_settings("/tmp/vmateb-scan-cmd.db", false)

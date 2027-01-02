@@ -564,11 +564,116 @@ pub fn test_error_text(e: TestError) -> str {
     }
 }
 
-/// Run a full single-config test: validate, spawn, monitor and tear down.
+/// A spawned probe: the process handle and config path, ready to monitor.
 ///
-/// Mirrors the Rust `test_openvpn_config`: the process group is always killed
-/// and reaped, and a local OpenVPN failure is an error rather than a plain
-/// "no".
+/// Spawning is non-blocking (`std.sys.spawn_io`), so a scan can spawn all
+/// configs first and let the OS run them concurrently, then monitor them
+/// in a second pass. This avoids the 64-worker cap of `for_n_bounded`
+/// and the `fork` capture limits on `CancelToken`.
+///
+/// `Real` carries the actual `OpenVpnHandle` from `spawn_io`; `Dummy` is
+/// for test layers that simulate the probe without a real process.
+pub enum SpawnedProbe {
+    Real(OpenVpnHandle, str, u64)
+    Dummy(u64, u64)
+}
+
+/// Consume a SpawnedProbe, killing any real process. Used by test layers
+/// that receive a Real variant they don't expect, and by drain paths.
+pub fn spawned_probe_discard(move probe: SpawnedProbe)
+    needs {
+        vmate_blood.core.system.killer.ProcessKiller,
+        vmate_blood.core.system.killer.ProcessRegistry,
+        std.sys.Clock,
+        std.sys.Process,
+    } {
+    match move probe {
+        .Real(handle, _config_path, _timeout_ns) => {
+            let child_pid = pid(handle)
+            kill_graceful(move handle)
+            vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
+        }
+        .Dummy(_expected, _timeout_ns) => {
+        }
+    }
+}
+
+/// Spawn OpenVPN for `config_path` without monitoring. Validates the
+/// config, starts the process via `spawn_io`, and registers its PID.
+/// Returns the spawned probe for a later `monitor_probe` call.
+pub fn spawn_probe(
+    bin: str,
+    config_path: str,
+    timeout_ns: u64,
+) -> Result<SpawnedProbe, TestError>
+    needs {
+        std.sys.Fs,
+        std.sys.Process,
+        vmate_blood.core.system.killer.ProcessRegistry,
+    } {
+    vmate_blood.core.ovpn.policy.validate(config_path, true) catch { e => {
+        return .Err(.Invalid { message: vmate_blood.core.ovpn.policy.error_text(e) })
+    } }
+    let args = test_args(config_path, timeout_ns)
+    let spawned = spawn_openvpn(bin, args, timeout_ns)
+    let handle = match spawned {
+        .Ok(child) => child
+        .Err(e) => { return .Err(.Spawn { message: spawn_error_text(e) }) }
+    }
+    let child_pid = pid(handle)
+    vmate_blood.core.system.killer.ProcessRegistry.register(child_pid)
+    .Ok(SpawnedProbe.Real(handle, config_path.clone(), timeout_ns))
+}
+
+/// Monitor a spawned probe to completion, then kill and reap the process.
+///
+/// When the cancel token is already cancelled (the user pressed `q` or
+/// Ctrl-C), the process was killed by the monitor's watchdog with the short
+/// switch grace. Teardown then uses `kill_now` (400 ms) rather than
+/// `kill_graceful` (3 s), so a user cancel does not wait out the full
+/// teardown grace — it escalates and reaps immediately, matching the Rust
+/// vmate-cli behavior.
+pub fn monitor_probe(
+    move spawned: SpawnedProbe,
+    cancel: std.tasks.CancelToken,
+) -> Result<bool, TestError>
+    needs {
+        std.sys.Clock,
+        std.sys.Fs,
+        std.sys.Process,
+        std.tasks.Tasks,
+        vmate_blood.core.system.killer.ProcessKiller,
+        vmate_blood.core.system.killer.ProcessRegistry,
+    } {
+    match move spawned {
+        .Real(handle, _config_path, timeout_ns) => {
+            let child_pid = pid(handle)
+            let outcome = monitor_test(mut handle, timeout_ns, cancel)
+            // On cancel the watchdog killed the process; use kill_now.
+            if std.tasks.CancelToken.is_cancelled(cancel) {
+                kill_now(move handle)
+            } else {
+                kill_graceful(move handle)
+            }
+            vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
+            match outcome {
+                .LocalError { reason } => {
+                    .Err(.Local { message: "local OpenVPN failure: $reason; relay history preserved".clone() })
+                }
+                .Success => .Ok(true)
+                _ => .Ok(false)
+            }
+        }
+        .Dummy(expected, _timeout_ns) => .Ok(expected != 0u64),
+    }
+}
+
+/// Run a full single-config test: spawn, monitor and tear down.
+///
+/// Convenience wrapper that calls `spawn_probe` then `monitor_probe`.
+/// Mirrors the Rust `test_openvpn_config`: the process group is always
+/// killed and reaped, and a local OpenVPN failure is an error rather
+/// than a plain "no".
 pub fn test_openvpn_config(
     bin: str,
     config_path: str,
@@ -583,27 +688,12 @@ pub fn test_openvpn_config(
         vmate_blood.core.system.killer.ProcessKiller,
         vmate_blood.core.system.killer.ProcessRegistry,
     } {
-    vmate_blood.core.ovpn.policy.validate(config_path, true) catch { e => {
-        return .Err(.Invalid { message: vmate_blood.core.ovpn.policy.error_text(e) })
-    } }
-    let args = test_args(config_path, timeout_ns)
-    let spawned = spawn_openvpn(bin, args, timeout_ns)
-    let handle = match spawned {
-        .Ok(child) => child
-        .Err(e) => { return .Err(.Spawn { message: spawn_error_text(e) }) }
+    let spawned = spawn_probe(bin, config_path, timeout_ns)
+    let probe = match spawned {
+        .Ok(sp) => sp
+        .Err(e) => { return .Err(e) }
     }
-    let child_pid = pid(handle)
-    vmate_blood.core.system.killer.ProcessRegistry.register(child_pid)
-    let outcome = monitor_test(mut handle, timeout_ns, cancel)
-    kill_graceful(move handle)
-    vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
-    match outcome {
-        .LocalError { reason } => {
-            .Err(.Local { message: "local OpenVPN failure: $reason; relay history preserved".clone() })
-        }
-        .Success => .Ok(true)
-        _ => .Ok(false)
-    }
+    monitor_probe(probe, cancel)
 }
 
 /// The OpenVPN binary the tester runs.
@@ -626,6 +716,10 @@ pub shareable service VpnTester default VpnTester.Live {
     /// `cancel` ends the probe from the outside; a cancelled probe is not a
     /// failure, it is a probe that did not finish.
     fn probe(config_path: str, timeout_ns: u64, cancel: std.tasks.CancelToken) -> Result<bool, TestError>;
+    /// Spawn a probe non-blockingly; returns the spawned probe for `monitor`.
+    fn spawn(config_path: str, timeout_ns: u64) -> Result<SpawnedProbe, TestError>;
+    /// Monitor a spawned probe to completion, then kill and reap it.
+    fn monitor(move spawned: SpawnedProbe, cancel: std.tasks.CancelToken) -> Result<bool, TestError>;
     /// The OpenVPN binary the tester runs.
     fn binary() -> str;
     /// Set the OpenVPN binary the tester runs.
@@ -655,6 +749,15 @@ pub layer VpnTester.Live: VpnTester
     fn probe(config_path: str, timeout_ns: u64, cancel: std.tasks.CancelToken) -> Result<bool, TestError> {
         let bin = std.sync.Shared.with_mutex<VpnTesterState, str>(state, |mut s: VpnTesterState| { s.bin.clone() })
         test_openvpn_config(bin, config_path, timeout_ns, cancel)
+    }
+
+    fn spawn(config_path: str, timeout_ns: u64) -> Result<SpawnedProbe, TestError> {
+        let bin = std.sync.Shared.with_mutex<VpnTesterState, str>(state, |mut s: VpnTesterState| { s.bin.clone() })
+        spawn_probe(bin, config_path, timeout_ns)
+    }
+
+    fn monitor(move spawned: SpawnedProbe, cancel: std.tasks.CancelToken) -> Result<bool, TestError> {
+        monitor_probe(spawned, cancel)
     }
 
     fn binary() -> str {

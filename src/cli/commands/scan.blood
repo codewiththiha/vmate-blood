@@ -137,6 +137,7 @@ pub fn pipeline(
     std.sys.Env,
     std.sys.Fs,
     std.sys.Process,
+    std.sys.Clock,
     std.sys.Random,
     std.sys.Signals,
     std.sys.Stdio,
@@ -146,6 +147,7 @@ pub fn pipeline(
     vmate_blood.core.ovpn.process.VpnTester,
     vmate_blood.core.scan.report.ScanProgress,
     vmate_blood.core.system.killer.ProcessKiller,
+    vmate_blood.core.system.killer.ProcessRegistry,
 } {
     vmate_blood.core.ovpn.process.VpnTester.set_binary(settings.openvpn_bin)
     vmate_blood.core.system.killer.ProcessKiller.set_killall_enabled(settings.killall_enabled)
@@ -364,6 +366,7 @@ pub fn run(
     std.sys.Env,
     std.sys.Fs,
     std.sys.Process,
+    std.sys.Clock,
     std.sys.Random,
     std.sys.Signals,
     std.sys.Stdio,
@@ -373,6 +376,7 @@ pub fn run(
     vmate_blood.core.ovpn.process.VpnTester,
     vmate_blood.core.scan.report.ScanProgress,
     vmate_blood.core.system.killer.ProcessKiller,
+    vmate_blood.core.system.killer.ProcessRegistry,
 } {
     if settings.save_defaults {
         let path = vmate_blood.core.paths.settings_path() catch { _ => { return .Err("cannot resolve the settings path") } }

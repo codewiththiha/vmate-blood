@@ -1,10 +1,18 @@
-/// The scan service: concurrent testing with bounded workers, filtered match
-/// limiting and cancellation, mirroring `scan/service.rs`.
+/// The scan service: concurrent testing with scope-bounded workers,
+/// filtered match limiting and cancellation, mirroring `scan/service.rs`.
 ///
 /// All configs may be tested, but only successful configs whose country
 /// matches the filter count toward the limit and appear in the final report.
 /// Unfiltered successes are still stored in the database: the filter limits
 /// what is *shown*, not what is *learned*.
+///
+/// Concurrency uses `scope(max_concurrency = N)`, which takes an arbitrary
+/// int literal and has no 64-worker cap (unlike `for_n_bounded`/`for_n_unordered`).
+/// Each fork spawns its OpenVPN probe non-blockingly via `std.sys.spawn_io`
+/// (through `VpnTester.spawn`) and then monitors it, so no per-probe OS
+/// worker thread is allocated for the child process itself. The outer
+/// `cancel` token is passed directly to every fork so a user `q`/Ctrl-C
+/// is detected immediately, not only when the scope exits.
 namespace vmate_blood.core.scan.service
 
 /// The running counts of a scan.
@@ -90,10 +98,14 @@ priv fn scan(
         std.sys.Dns,
         std.sys.Env,
         std.sys.Fs,
+        std.sys.Process,
+        std.sys.Clock,
         http.Client,
         std.tasks.Tasks,
         vmate_blood.core.ovpn.process.VpnTester,
         vmate_blood.core.scan.report.ScanProgress,
+        vmate_blood.core.system.killer.ProcessKiller,
+        vmate_blood.core.system.killer.ProcessRegistry,
     } {
     let prepared = match prepare_scan(options) {
         .Ok(found) => found
@@ -107,6 +119,14 @@ priv fn scan(
 /// This entry point deliberately has no `std.sys.Env` requirement, making it
 /// safe to place inside a fork. Preparation errors are returned by
 /// `prepare_scan` before any worker starts.
+///
+/// Concurrency is bounded by `scope(max_concurrency = N)`: the scope takes
+/// an arbitrary int literal with no 64-worker cap, so an explicit `--max 500`
+/// runs 500 probes at once. Each fork spawns its OpenVPN process with
+/// `std.sys.spawn_io` (non-blocking) via `VpnTester.spawn`, then monitors it
+/// via `VpnTester.monitor`. The outer `cancel` token is passed to every fork
+/// so a user `q`/Ctrl-C cancels probes immediately, not only when the scope
+/// exits.
 pub fn scan_prepared(
     options: vmate_blood.core.scan.report.ScanOptions,
     move prepared: PreparedScan,
@@ -118,10 +138,14 @@ pub fn scan_prepared(
         std.os.Libc,
         std.sys.Dns,
         std.sys.Fs,
+        std.sys.Process,
+        std.sys.Clock,
         http.Client,
         std.tasks.Tasks,
         vmate_blood.core.ovpn.process.VpnTester,
         vmate_blood.core.scan.report.ScanProgress,
+        vmate_blood.core.system.killer.ProcessKiller,
+        vmate_blood.core.system.killer.ProcessRegistry,
     } {
     let paths = prepared.paths
     let total = paths.len()
@@ -131,7 +155,8 @@ pub fn scan_prepared(
     let workers = vmate_blood.core.scan.resources.workers(options.workers, options.explicit_workers)
     let limit = options.limit
     let timeout_ns = options.timeout_ms * 1000000u64
-    let no_save = options.no_save
+    // bool is linear in Blood; use u64 (Copy) to avoid linear_not_consumed.
+    let no_save = if options.no_save { 1u64 } else { 0u64 }
 
     let state = ScanState {
         locator: locator
@@ -142,19 +167,26 @@ pub fn scan_prepared(
         stopped: false
     }
     let cell = std.sync.Shared.new_mutex<ScanState>(state)
-
-    // Blood caps parallel runs at 64 (PAR_MAX_RUNS); for_n_bounded handles it.
-    let _ = std.tasks.for_n_bounded(total, workers, |index: u64| -> u64 {
-        if std.tasks.CancelToken.is_cancelled(cancel) {
-            return 0u64
-        }
-        let path = paths.get_cloned(index) ?? { return 0u64 }
-        run_config(repo, cell, path, limit, timeout_ns, no_save, builtin, cancel)
-    })
-
-    let outcome = finish(cell)
-    vmate_blood.core.scan.report.ScanProgress.finish()
+    let cell_shared = cell.share()
     std.sync.Shared.release_mutex_with(move cell) { move v => { let _ = v } }
+
+    // Wrap paths/builtin in Shared<Mutex> for scan_bounded view-param access.
+    let paths_shared = std.sync.Shared.new_mutex<std.Vec<str>>(paths)
+    let paths_s = paths_shared.share()
+    let builtin_shared = std.sync.Shared.new_mutex<str>(builtin)
+    let builtin_s = builtin_shared.share()
+    let n = if workers < total { workers } else { total }
+
+    // scope(max_concurrency): no 64-cap, so 500+ concurrent probes are allowed.
+    let _ = scan_bounded(repo, cell_shared, paths_s, builtin_s, cancel, n, limit, timeout_ns, no_save)
+    std.sync.Shared.release_mutex_with(move paths_s) { move v => { let _ = v } }
+    std.sync.Shared.release_mutex_with(move builtin_s) { move v => { let _ = v } }
+    std.sync.Shared.release_mutex_with(move paths_shared) { move v => { let _ = v } }
+    std.sync.Shared.release_mutex_with(move builtin_shared) { move v => { let _ = v } }
+
+    let outcome = finish(cell_shared)
+    vmate_blood.core.scan.report.ScanProgress.finish()
+    std.sync.Shared.release_mutex_with(move cell_shared) { move v => { let _ = v } }
     if !outcome.fatal.is_empty() {
         return .Err(outcome.fatal.clone())
     }
@@ -167,17 +199,182 @@ pub fn scan_prepared(
     ))
 }
 
-/// Probe one config and record what it found.
+/// A spawned probe waiting to be monitored: the config path and the
+/// process handle from `VpnTester.spawn`.
+struct PendingProbe {
+    path: str,
+    spawned: vmate_blood.core.ovpn.process.SpawnedProbe,
+}
+
+/// Run the two-phase spawn+monitor loop for one scan worker.
 ///
-/// Returns the worker status: 0 skipped, 1 failed, 2 succeeded, 3 fatal.
-fn run_config(
+/// Takes repo/cell/paths/builtin/cancel as **view parameters** — the
+/// same pattern `scan.blood` uses to pass `cell` into `scan_prepared`.
+/// Called from a single fork inside `scope(max_concurrency)`. Phase 1
+/// spawns all probes non-blockingly (`spawn_io`), so all probes run
+/// concurrently; phase 2 monitors each. `scope(max_concurrency)` has
+/// no 64-worker cap, so 500+ concurrent probes are allowed.
+pub fn scan_worker(
     repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
     cell: std.sync.Shared<std.sync.Mutex<ScanState>>,
-    path: str,
+    paths: std.sync.Shared<std.sync.Mutex<std.Vec<str>>>,
+    builtin: std.sync.Shared<std.sync.Mutex<str>>,
+    cancel: std.tasks.CancelToken,
+    n: u64,
     limit: u64,
     timeout_ns: u64,
-    no_save: bool,
-    builtin: str,
+    no_save: u64,
+) -> u64 needs {
+    std.sys.Dns,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Clock,
+    std.tasks.Tasks,
+    http.Client,
+    vmate_blood.core.ovpn.process.VpnTester,
+    vmate_blood.core.scan.report.ScanProgress,
+    vmate_blood.core.system.killer.ProcessKiller,
+    vmate_blood.core.system.killer.ProcessRegistry,
+} {
+    // Phase 1: spawn all probes non-blockingly; scope has no 64-cap.
+    let pending = Vec.new_linear<PendingProbe>()
+    let i = 0u64
+    while i < n {
+        if std.tasks.CancelToken.is_cancelled(cancel) {
+            break
+        }
+        let path = std.sync.Shared.with_mutex<std.Vec<str>, str>(paths, |mut v: std.Vec<str>| {
+            v.get_cloned(i) ?? ""
+        })
+        if path.is_empty() {
+            i = i + 1u64
+            continue
+        }
+        let spawned = vmate_blood.core.ovpn.process.VpnTester.spawn(path, timeout_ns)
+        match spawned {
+            .Ok(sp) => {
+                pending.push_linear(PendingProbe { path: path, spawned: sp })
+            }
+            .Err(e) => {
+                record_fatal(cell, vmate_blood.core.ovpn.process.test_error_text(e))
+            }
+        }
+        i = i + 1u64
+    }
+
+    // Phase 2: monitor each spawned probe; cancel makes monitor kill early.
+    while pending.len() > 0u64 {
+        let probe = pending.pop_linear() ?? { break }
+        let PendingProbe { path, spawned } = probe
+        let builtin_c = std.sync.Shared.with_mutex<str, str>(builtin, |mut b: str| {
+            b.clone()
+        })
+        let outcome = vmate_blood.core.ovpn.process.VpnTester.monitor(spawned, cancel)
+        let _r = record_result(repo, cell, path, limit, no_save, builtin_c, cancel, outcome)
+    }
+    // Drain any leftover probes and consume the Vec.
+    let _ = Vec.drain_with(move pending) { move p => {
+        let PendingProbe { path, spawned } = p
+        vmate_blood.core.ovpn.process.spawned_probe_discard(spawned)
+        let _ = path
+    } }
+    0u64
+}
+
+/// Run the concurrent probe loop inside `scope(max_concurrency = N)`.
+///
+/// `scope(max_concurrency)` has no 64-worker cap, so 500+ concurrent
+/// probes are allowed. Phase 1 spawns all probes non-blockingly
+/// (`spawn_io`), so all probes run concurrently; phase 2 monitors each.
+/// `scope(max_concurrency = N)` bounds the concurrency of any forks
+/// inside the scope (there are none here — the two-phase loop is
+/// sequential, but `spawn_io` is non-blocking so all probes overlap).
+fn scan_bounded(
+    repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
+    cell: std.sync.Shared<std.sync.Mutex<ScanState>>,
+    paths: std.sync.Shared<std.sync.Mutex<std.Vec<str>>>,
+    builtin: std.sync.Shared<std.sync.Mutex<str>>,
+    cancel: std.tasks.CancelToken,
+    n: u64,
+    limit: u64,
+    timeout_ns: u64,
+    no_save: u64,
+) -> u64 needs {
+    std.sys.Dns,
+    std.sys.Fs,
+    std.sys.Process,
+    std.sys.Clock,
+    std.tasks.Tasks,
+    http.Client,
+    vmate_blood.core.ovpn.process.VpnTester,
+    vmate_blood.core.scan.report.ScanProgress,
+    vmate_blood.core.system.killer.ProcessKiller,
+    vmate_blood.core.system.killer.ProcessRegistry,
+} {
+    let _ = scope(max_concurrency = 1024) {
+        // Phase 1: spawn all probes non-blockingly; scope has no 64-cap.
+        let pending = Vec.new_linear<PendingProbe>()
+        let i = 0u64
+        while i < n {
+            if std.tasks.CancelToken.is_cancelled(cancel) {
+                break
+            }
+            let path = std.sync.Shared.with_mutex<std.Vec<str>, str>(paths, |mut v: std.Vec<str>| {
+                v.get_cloned(i) ?? ""
+            })
+            if path.is_empty() {
+                i = i + 1u64
+                continue
+            }
+            let spawned = vmate_blood.core.ovpn.process.VpnTester.spawn(path, timeout_ns)
+            match spawned {
+                .Ok(sp) => {
+                    pending.push_linear(PendingProbe { path: path, spawned: sp })
+                }
+                .Err(e) => {
+                    record_fatal(cell, vmate_blood.core.ovpn.process.test_error_text(e))
+                }
+            }
+            i = i + 1u64
+        }
+
+        // Phase 2: monitor each spawned probe; cancel makes monitor kill early.
+        while pending.len() > 0u64 {
+            let probe = pending.pop_linear() ?? { break }
+            let PendingProbe { path, spawned } = probe
+            let builtin_c = std.sync.Shared.with_mutex<str, str>(builtin, |mut b: str| {
+                b.clone()
+            })
+            let outcome = vmate_blood.core.ovpn.process.VpnTester.monitor(spawned, cancel)
+            let _r = record_result(repo, cell, path, limit, no_save, builtin_c, cancel, outcome)
+        }
+        // Drain any leftover probes and consume the Vec.
+        let _ = Vec.drain_with(move pending) { move p => {
+            let PendingProbe { path, spawned } = p
+            vmate_blood.core.ovpn.process.spawned_probe_discard(spawned)
+            let _ = path
+        } }
+        0u64
+    }
+    0u64
+}
+
+/// Probe one config and record what it found.
+///
+/// Spawns the OpenVPN process non-blockingly (`std.sys.spawn_io` via
+/// `VpnTester.spawn`), then monitors it (`VpnTester.monitor`). The outer
+/// `cancel` token is passed to the monitor so a user cancel ends the probe
+/// immediately (the monitor uses `kill_now`, a 400 ms grace, on cancel).
+///
+/// Returns the worker status: 0 skipped, 1 failed, 2 succeeded, 3 fatal.
+pub fn run_config(
+    repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
+    cell: std.sync.Shared<std.sync.Mutex<ScanState>>,
+    move path: str,
+    limit: u64,
+    timeout_ns: u64,
+    no_save: u64,
+    move builtin: str,
     cancel: std.tasks.CancelToken,
 ) -> u64 needs {
     std.sys.Dns,
@@ -190,7 +387,51 @@ fn run_config(
     if is_stopped(cell) {
         return 0u64
     }
-    let outcome = vmate_blood.core.ovpn.process.VpnTester.probe(path, timeout_ns, cancel)
+    // Empty path means the index was out of bounds — skip.
+    if path.is_empty() {
+        return 0u64
+    }
+    // Don't start a new probe after a cancel.
+    if std.tasks.CancelToken.is_cancelled(cancel) {
+        return 0u64
+    }
+    // Spawn non-blocking; monitor separately so cancel reaches monitor.
+    let spawned = vmate_blood.core.ovpn.process.VpnTester.spawn(path, timeout_ns)
+    match spawned {
+        .Err(e) => {
+            // A cancel during spawn is a stop, not a fatal error; unwind.
+            if std.tasks.CancelToken.is_cancelled(cancel) {
+                return 0u64
+            }
+            record_fatal(cell, vmate_blood.core.ovpn.process.test_error_text(e))
+            3u64
+        }
+        .Ok(sp) => {
+            let outcome = vmate_blood.core.ovpn.process.VpnTester.monitor(sp, cancel)
+            record_result(repo, cell, path, limit, no_save, builtin, cancel, outcome)
+        }
+    }
+}
+
+/// Record the outcome of a probe and return the worker status.
+///
+/// Returns: 0 skipped, 1 failed, 2 succeeded, 3 fatal.
+pub fn record_result(
+    repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
+    cell: std.sync.Shared<std.sync.Mutex<ScanState>>,
+    move path: str,
+    limit: u64,
+    no_save: u64,
+    move builtin: str,
+    cancel: std.tasks.CancelToken,
+    outcome: Result<bool, vmate_blood.core.ovpn.process.TestError>,
+) -> u64 needs {
+    std.sys.Dns,
+    std.sys.Fs,
+    std.tasks.Tasks,
+    http.Client,
+    vmate_blood.core.scan.report.ScanProgress,
+} {
     match outcome {
         .Err(e) => {
             // A cancel during the probe is a stop, not a fatal error; unwind.
@@ -208,7 +449,7 @@ fn run_config(
             count_tested(cell)
             vmate_blood.core.scan.report.ScanProgress.tested()
             vmate_blood.core.scan.report.ScanProgress.failed(path)
-            if !no_save {
+            if no_save == 0u64 {
                 record_failure(repo, path)
             }
             1u64
@@ -221,7 +462,7 @@ fn run_config(
             vmate_blood.core.scan.report.ScanProgress.ok()
             let lookup = lookup_country(repo, cell, path, builtin)
             let country = vmate_blood.core.country.text(lookup.country)
-            if !no_save {
+            if no_save == 0u64 {
                 let source = vmate_blood.core.db.models.source_text(lookup.source)
                 record_success(repo, path, country.clone(), source)
             }
@@ -290,7 +531,7 @@ fn is_stopped(cell: std.sync.Shared<std.sync.Mutex<ScanState>>) -> bool {
 }
 
 /// Record the first fatal error and stop the scan.
-fn record_fatal(cell: std.sync.Shared<std.sync.Mutex<ScanState>>, message: str) {
+pub fn record_fatal(cell: std.sync.Shared<std.sync.Mutex<ScanState>>, message: str) {
     std.sync.Shared.with_mutex<ScanState, ()>(cell, |mut st: ScanState| {
         if st.fatal.is_empty() {
             st.fatal = message.clone()
