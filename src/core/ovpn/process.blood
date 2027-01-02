@@ -578,8 +578,8 @@ pub fn test_error_text(e: TestError) -> str {
 ///
 /// `Real` carries the actual `OpenVpnHandle` from `spawn_io`; `Dummy` is
 /// for test layers that simulate the probe without a real process. The
-/// third `Dummy` field is a deadline (`now + simulated_duration`) so the
-/// poll loop knows when the simulated probe has "finished".
+/// third `Dummy` field is a poll countdown: each non-blocking poll
+/// decrements it, and the probe finishes when it reaches zero.
 pub enum SpawnedProbe {
     Real(OpenVpnHandle, str, u64)
     Dummy(u64, u64, u64)
@@ -822,15 +822,14 @@ pub fn poll_probe(
                 .None => .Running(SpawnedProbe.Real(handle, config_path, _timeout_ns))
             }
         }
-        .Dummy(expected, _timeout_ns, deadline) => {
+        .Dummy(expected, _timeout_ns, polls_remaining) => {
             if std.tasks.CancelToken.is_cancelled(cancel) {
                 return .Done(.Ok(false))
             }
-            let now = std.sys.Clock.now()
-            if now >= deadline {
+            if polls_remaining == 0u64 {
                 return .Done(.Ok(expected != 0u64))
             }
-            .Running(SpawnedProbe.Dummy(expected, _timeout_ns, deadline))
+            .Running(SpawnedProbe.Dummy(expected, _timeout_ns, polls_remaining - 1u64))
         }
     }
 }

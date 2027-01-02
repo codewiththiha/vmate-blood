@@ -35,8 +35,7 @@ pub layer ScriptedTester: vmate_blood.core.ovpn.process.VpnTester
             return .Err(.Local { message: "scripted fatal failure" })
         }
         let expected = if config_path.contains("fail") { 0u64 } else { 1u64 }
-        let deadline = std.sys.Clock.now()
-        .Ok(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, timeout_ns, deadline))
+        .Ok(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, timeout_ns, 0u64))
     }
 
     fn monitor(
@@ -57,14 +56,14 @@ pub layer ScriptedTester: vmate_blood.core.ovpn.process.VpnTester
         cancel: std.tasks.CancelToken,
     ) -> vmate_blood.core.ovpn.process.PollOutcome {
         match move spawned {
-            .Dummy(expected, _timeout_ns, deadline) => {
+            .Dummy(expected, _timeout_ns, polls_remaining) => {
                 if std.tasks.CancelToken.is_cancelled(cancel) {
                     return .Done(.Ok(false))
                 }
-                if std.sys.Clock.now() >= deadline {
+                if polls_remaining == 0u64 {
                     .Done(.Ok(expected != 0u64))
                 } else {
-                    .Running(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, _timeout_ns, deadline))
+                    .Running(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, _timeout_ns, polls_remaining - 1u64))
                 }
             }
             .Real(h, c, t) => {
@@ -129,8 +128,7 @@ pub layer ConcurrencyTester(move state: std.sync.Shared<std.sync.Mutex<Concurren
             }
         })
         let expected = 1u64
-        let deadline = std.sys.Clock.now() + 20000000u64
-        .Ok(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, timeout_ns, deadline))
+        .Ok(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, timeout_ns, 2u64))
     }
 
     fn monitor(
@@ -163,20 +161,20 @@ pub layer ConcurrencyTester(move state: std.sync.Shared<std.sync.Mutex<Concurren
         cancel: std.tasks.CancelToken,
     ) -> vmate_blood.core.ovpn.process.PollOutcome {
         match move spawned {
-            .Dummy(expected, _timeout_ns, deadline) => {
+            .Dummy(expected, _timeout_ns, polls_remaining) => {
                 if std.tasks.CancelToken.is_cancelled(cancel) {
                     std.sync.Shared.with_mutex<ConcurrencyState, ()>(state, |mut s: ConcurrencyState| {
                         s.current = s.current - 1u64
                     })
                     return .Done(.Ok(false))
                 }
-                if std.sys.Clock.now() >= deadline {
+                if polls_remaining == 0u64 {
                     std.sync.Shared.with_mutex<ConcurrencyState, ()>(state, |mut s: ConcurrencyState| {
                         s.current = s.current - 1u64
                     })
                     .Done(.Ok(expected != 0u64))
                 } else {
-                    .Running(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, _timeout_ns, deadline))
+                    .Running(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, _timeout_ns, polls_remaining - 1u64))
                 }
             }
             .Real(h, c, t) => {
@@ -222,8 +220,7 @@ pub layer BlockingTester: vmate_blood.core.ovpn.process.VpnTester needs { std.sy
             return .Err(.Local { message: "scripted fatal failure" })
         }
         let expected = 1u64
-        let deadline = std.sys.Clock.now() + 50000000u64
-        .Ok(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, timeout_ns, deadline))
+        .Ok(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, timeout_ns, 2u64))
     }
 
     fn monitor(
@@ -253,14 +250,14 @@ pub layer BlockingTester: vmate_blood.core.ovpn.process.VpnTester needs { std.sy
         cancel: std.tasks.CancelToken,
     ) -> vmate_blood.core.ovpn.process.PollOutcome {
         match move spawned {
-            .Dummy(expected, _timeout_ns, deadline) => {
+            .Dummy(expected, _timeout_ns, polls_remaining) => {
                 if std.tasks.CancelToken.is_cancelled(cancel) {
                     return .Done(.Ok(false))
                 }
-                if std.sys.Clock.now() >= deadline {
+                if polls_remaining == 0u64 {
                     .Done(.Ok(expected != 0u64))
                 } else {
-                    .Running(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, _timeout_ns, deadline))
+                    .Running(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, _timeout_ns, polls_remaining - 1u64))
                 }
             }
             .Real(h, c, t) => {

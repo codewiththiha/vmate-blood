@@ -29,8 +29,7 @@ pub layer FakeTester: vmate_blood.core.ovpn.process.VpnTester
             return .Err(.Local { message: "scripted fatal failure" })
         }
         let expected = if config_path.contains("fail") { 0u64 } else { 1u64 }
-        let deadline = std.sys.Clock.now()
-        .Ok(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, timeout_ns, deadline))
+        .Ok(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, timeout_ns, 0u64))
     }
 
     fn monitor(
@@ -51,14 +50,14 @@ pub layer FakeTester: vmate_blood.core.ovpn.process.VpnTester
         cancel: std.tasks.CancelToken,
     ) -> vmate_blood.core.ovpn.process.PollOutcome {
         match move spawned {
-            .Dummy(expected, _timeout_ns, deadline) => {
+            .Dummy(expected, _timeout_ns, polls_remaining) => {
                 if std.tasks.CancelToken.is_cancelled(cancel) {
                     return .Done(.Ok(false))
                 }
-                if std.sys.Clock.now() >= deadline {
+                if polls_remaining == 0u64 {
                     .Done(.Ok(expected != 0u64))
                 } else {
-                    .Running(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, _timeout_ns, deadline))
+                    .Running(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, _timeout_ns, polls_remaining - 1u64))
                 }
             }
             .Real(h, c, t) => {
