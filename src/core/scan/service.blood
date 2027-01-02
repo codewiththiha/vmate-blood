@@ -271,17 +271,14 @@ fn scan_bounded(
         b.clone()
     })
     // Phase 2: poll loop.
-    let cancelled = 0u64
     loop {
         if pending.len() == 0u64 {
             break
         }
         if std.tasks.CancelToken.is_cancelled(cancel) {
-            cancelled = 1u64
             break
         }
         if is_stopped(cell) {
-            cancelled = 1u64
             break
         }
         let next_round = std.Vec.new<PendingProbe>()
@@ -312,7 +309,6 @@ fn scan_bounded(
             }
         }
         if remove_failed > 0u64 || std.tasks.CancelToken.is_cancelled(cancel) || is_stopped(cell) {
-            cancelled = 1u64
             std.Vec.drain_with(move next_round) { move pp => {
                 vmate_blood.core.ovpn.process.spawned_probe_kill_now(pp.probe)
             } }

@@ -667,7 +667,6 @@ pub fn monitor_probe(
 ) -> Result<bool, TestError>
     needs {
         std.sys.Clock,
-        std.sys.Fs,
         std.sys.Process,
         std.tasks.Tasks,
         vmate_blood.core.system.killer.ProcessKiller,
