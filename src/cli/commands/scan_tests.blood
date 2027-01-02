@@ -6,7 +6,7 @@ namespace vmate_blood.cli.commands.scan
 
 /// A tester that answers from the config path instead of running OpenVPN.
 pub layer FakeTester: vmate_blood.core.ovpn.process.VpnTester
-    needs { std.sys.Process, vmate_blood.core.system.killer.ProcessKiller, vmate_blood.core.system.killer.ProcessRegistry, std.sys.Clock } {
+    needs { std.sys.Process, vmate_blood.core.system.killer.ProcessKiller, vmate_blood.core.system.killer.ProcessRegistry, std.sys.Clock, std.tasks.Tasks } {
     fn probe(
         config_path: str,
         timeout_ns: u64,
@@ -29,7 +29,8 @@ pub layer FakeTester: vmate_blood.core.ovpn.process.VpnTester
             return .Err(.Local { message: "scripted fatal failure" })
         }
         let expected = if config_path.contains("fail") { 0u64 } else { 1u64 }
-        .Ok(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, timeout_ns))
+        let deadline = std.sys.Clock.now()
+        .Ok(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, timeout_ns, deadline))
     }
 
     fn monitor(
@@ -37,10 +38,32 @@ pub layer FakeTester: vmate_blood.core.ovpn.process.VpnTester
         cancel: std.tasks.CancelToken,
     ) -> Result<bool, vmate_blood.core.ovpn.process.TestError> {
         match move spawned {
-            .Dummy(expected, _timeout_ns) => .Ok(expected != 0u64),
+            .Dummy(expected, _timeout_ns, _deadline) => .Ok(expected != 0u64),
             .Real(h, c, t) => {
                 vmate_blood.core.ovpn.process.spawned_probe_discard(vmate_blood.core.ovpn.process.SpawnedProbe.Real(h, c, t))
                 .Ok(false)
+            }
+        }
+    }
+
+    fn poll(
+        move spawned: vmate_blood.core.ovpn.process.SpawnedProbe,
+        cancel: std.tasks.CancelToken,
+    ) -> vmate_blood.core.ovpn.process.PollOutcome {
+        match move spawned {
+            .Dummy(expected, _timeout_ns, deadline) => {
+                if std.tasks.CancelToken.is_cancelled(cancel) {
+                    return .Done(.Ok(false))
+                }
+                if std.sys.Clock.now() >= deadline {
+                    .Done(.Ok(expected != 0u64))
+                } else {
+                    .Running(vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(expected, _timeout_ns, deadline))
+                }
+            }
+            .Real(h, c, t) => {
+                vmate_blood.core.ovpn.process.spawned_probe_discard(vmate_blood.core.ovpn.process.SpawnedProbe.Real(h, c, t))
+                .Done(.Ok(false))
             }
         }
     }

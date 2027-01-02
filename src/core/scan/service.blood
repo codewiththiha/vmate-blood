@@ -199,20 +199,20 @@ pub fn scan_prepared(
     ))
 }
 
-/// A spawned probe waiting to be monitored: the config path and the
-/// process handle from `VpnTester.spawn`.
+/// A spawned probe paired with its config path, ready for the poll loop.
 struct PendingProbe {
+    probe: vmate_blood.core.ovpn.process.SpawnedProbe,
     path: str,
-    spawned: vmate_blood.core.ovpn.process.SpawnedProbe,
 }
 
-/// Run the concurrent probe loop inside `scope(max_concurrency = N)`.
+/// Run the concurrent probe loop: spawn all, then poll round-robin.
 ///
-/// `scope(max_concurrency)` has no 64-worker cap, so 500+ concurrent
-/// probes are allowed. Phase 1 spawns all probes non-blockingly
-/// (`spawn_io`), so all probes run concurrently at the OS level;
-/// phase 2 monitors each. When cancel fires, Phase 2 drains ALL
-/// remaining probes and kills them immediately via `kill_now`.
+/// No `scope` or `fork` is used. Phase 1 spawns every probe via
+/// `VpnTester.spawn` (native `spawn_io`, no worker cap), storing each
+/// `SpawnedProbe` in a `Vec`. Phase 2 polls all probes round-robin via
+/// `VpnTester.poll` (non-blocking `try_wait` + short bounded reads),
+/// so no probe blocks the others. Cancel kills all remaining probes
+/// at once via `spawned_probe_kill_now`.
 fn scan_bounded(
     repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
     cell: std.sync.Shared<std.sync.Mutex<ScanState>>,
@@ -235,115 +235,100 @@ fn scan_bounded(
     vmate_blood.core.system.killer.ProcessKiller,
     vmate_blood.core.system.killer.ProcessRegistry,
 } {
-    let _ = scope(max_concurrency = 1024) {
-        // Phase 1: spawn all probes non-blockingly; scope has no 64-cap.
-        let pending = Vec.new_linear<PendingProbe>()
-        let i = 0u64
-        while i < n {
-            if std.tasks.CancelToken.is_cancelled(cancel) {
-                break
-            }
-            let path = std.sync.Shared.with_mutex<std.Vec<str>, str>(paths, |mut v: std.Vec<str>| {
-                v.get_cloned(i) ?? ""
-            })
-            if path.is_empty() {
-                i = i + 1u64
-                continue
-            }
-            let spawned = vmate_blood.core.ovpn.process.VpnTester.spawn(path, timeout_ns)
-            match spawned {
-                .Ok(sp) => {
-                    pending.push_linear(PendingProbe { path: path, spawned: sp })
-                }
-                .Err(e) => {
-                    record_fatal(cell, vmate_blood.core.ovpn.process.test_error_text(e))
-                }
-            }
+    // Phase 1: spawn all probes non-blockingly.
+    let pending = std.Vec.new<PendingProbe>()
+    let i = 0u64
+    while i < n {
+        if is_stopped(cell) {
+            break
+        }
+        if std.tasks.CancelToken.is_cancelled(cancel) {
+            break
+        }
+        let path = std.sync.Shared.with_mutex<std.Vec<str>, str>(paths, |mut v: std.Vec<str>| {
+            v.get_cloned(i) ?? ""
+        })
+        if path.is_empty() {
             i = i + 1u64
+            continue
         }
-
-        // Phase 2: monitor each spawned probe; cancel drains and kills all.
-        let cancelled = 0u64
-        while pending.len() > 0u64 {
-            if std.tasks.CancelToken.is_cancelled(cancel) {
-                cancelled = 1u64
+        let spawned = vmate_blood.core.ovpn.process.VpnTester.spawn(path.clone(), timeout_ns)
+        match spawned {
+            .Err(e) => {
+                if std.tasks.CancelToken.is_cancelled(cancel) {
+                    continue
+                }
+                record_fatal(cell, vmate_blood.core.ovpn.process.test_error_text(e))
                 break
             }
-            let probe = pending.pop_linear() ?? { break }
-            let PendingProbe { path, spawned } = probe
-            let builtin_c = std.sync.Shared.with_mutex<str, str>(builtin, |mut b: str| {
-                b.clone()
-            })
-            let outcome = vmate_blood.core.ovpn.process.VpnTester.monitor(spawned, cancel)
-            let _r = record_result(repo, cell, path, limit, no_save, builtin_c, cancel, outcome)
-        }
-        // Drain leftovers: kill_now on cancel, kill_graceful otherwise.
-        let _ = Vec.drain_with(move pending) { move p => {
-            let PendingProbe { path, spawned } = p
-            if cancelled == 1u64 {
-                vmate_blood.core.ovpn.process.spawned_probe_kill_now(spawned)
-            } else {
-                vmate_blood.core.ovpn.process.spawned_probe_discard(spawned)
+            .Ok(sp) => {
+                pending.push(PendingProbe { probe: sp, path: path })
             }
+        }
+        i = i + 1u64
+    }
+    let builtin_str = std.sync.Shared.with_mutex<str, str>(builtin, |mut b: str| {
+        b.clone()
+    })
+    // Phase 2: poll loop.
+    let cancelled = 0u64
+    loop {
+        if pending.len() == 0u64 {
+            break
+        }
+        if std.tasks.CancelToken.is_cancelled(cancel) {
+            cancelled = 1u64
+            break
+        }
+        if is_stopped(cell) {
+            cancelled = 1u64
+            break
+        }
+        let next_round = std.Vec.new<PendingProbe>()
+        let remove_failed = 0u64
+        let j = 0u64
+        while j < pending.len() {
+            let pp = std.Vec.remove(mut pending, j) catch { e => {
+                let _e = e
+                PendingProbe {
+                    probe: vmate_blood.core.ovpn.process.SpawnedProbe.Dummy(0u64, 0u64, 0u64)
+                    path: ""
+                }
+            } }
+            let PendingProbe { probe, path } = pp
+            if path.is_empty() {
+                remove_failed = 1u64
+                vmate_blood.core.ovpn.process.spawned_probe_discard(probe)
+                let _ = path
+                break
+            }
+            match vmate_blood.core.ovpn.process.poll_probe(probe, cancel) {
+                .Done(outcome) => {
+                    record_result(repo, cell, path, limit, no_save, builtin_str.clone(), cancel, outcome)
+                }
+                .Running(p) => {
+                    next_round.push(PendingProbe { probe: p, path: path })
+                }
+            }
+        }
+        if remove_failed > 0u64 || std.tasks.CancelToken.is_cancelled(cancel) || is_stopped(cell) {
+            cancelled = 1u64
+            std.Vec.drain_with(move next_round) { move pp => {
+                vmate_blood.core.ovpn.process.spawned_probe_kill_now(pp.probe)
+            } }
+            break
+        }
+        std.Vec.drain_with(move pending) { move pp => {
+            let PendingProbe { probe, path } = pp
+            vmate_blood.core.ovpn.process.spawned_probe_discard(probe)
             let _ = path
         } }
-        0u64
+        pending = next_round
     }
+    std.Vec.drain_with(move pending) { move pp => {
+        vmate_blood.core.ovpn.process.spawned_probe_kill_now(pp.probe)
+    } }
     0u64
-}
-
-/// Probe one config and record what it found.
-///
-/// Spawns the OpenVPN process non-blockingly (`std.sys.spawn_io` via
-/// `VpnTester.spawn`), then monitors it (`VpnTester.monitor`). The outer
-/// `cancel` token is passed to the monitor so a user cancel ends the probe
-/// immediately (the monitor uses `kill_now`, a 400 ms grace, on cancel).
-///
-/// Returns the worker status: 0 skipped, 1 failed, 2 succeeded, 3 fatal.
-pub fn run_config(
-    repo: std.sync.Shared<std.sync.Mutex<vmate_blood.core.db.repo.Repo>>,
-    cell: std.sync.Shared<std.sync.Mutex<ScanState>>,
-    move path: str,
-    limit: u64,
-    timeout_ns: u64,
-    no_save: u64,
-    move builtin: str,
-    cancel: std.tasks.CancelToken,
-) -> u64 needs {
-    std.sys.Dns,
-    std.sys.Fs,
-    std.tasks.Tasks,
-    http.Client,
-    vmate_blood.core.ovpn.process.VpnTester,
-    vmate_blood.core.scan.report.ScanProgress,
-} {
-    if is_stopped(cell) {
-        return 0u64
-    }
-    // Empty path means the index was out of bounds — skip.
-    if path.is_empty() {
-        return 0u64
-    }
-    // Don't start a new probe after a cancel.
-    if std.tasks.CancelToken.is_cancelled(cancel) {
-        return 0u64
-    }
-    // Spawn non-blocking; monitor separately so cancel reaches monitor.
-    let spawned = vmate_blood.core.ovpn.process.VpnTester.spawn(path, timeout_ns)
-    match spawned {
-        .Err(e) => {
-            // A cancel during spawn is a stop, not a fatal error; unwind.
-            if std.tasks.CancelToken.is_cancelled(cancel) {
-                return 0u64
-            }
-            record_fatal(cell, vmate_blood.core.ovpn.process.test_error_text(e))
-            3u64
-        }
-        .Ok(sp) => {
-            let outcome = vmate_blood.core.ovpn.process.VpnTester.monitor(sp, cancel)
-            record_result(repo, cell, path, limit, no_save, builtin, cancel, outcome)
-        }
-    }
 }
 
 /// Record the outcome of a probe and return the worker status.

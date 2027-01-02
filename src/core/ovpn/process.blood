@@ -417,6 +417,11 @@ fn signal_and_reap(move handle: OpenVpnHandle, grace_ns: u64)
 /// probe responsive without spinning on the pipe.
 const MONITOR_SLICE_NS: u64 = 100000000u64
 
+/// How long one poll-loop read waits. Shorter than `MONITOR_SLICE_NS` so a
+/// round-robin poll over many probes makes progress through all of them
+/// without any single probe starving the others.
+const POLL_SLICE_NS: u64 = 5000000u64
+
 /// Watch a test connection until success, an error keyword, a timeout or
 /// cancellation.
 ///
@@ -572,10 +577,12 @@ pub fn test_error_text(e: TestError) -> str {
 /// and the `fork` capture limits on `CancelToken`.
 ///
 /// `Real` carries the actual `OpenVpnHandle` from `spawn_io`; `Dummy` is
-/// for test layers that simulate the probe without a real process.
+/// for test layers that simulate the probe without a real process. The
+/// third `Dummy` field is a deadline (`now + simulated_duration`) so the
+/// poll loop knows when the simulated probe has "finished".
 pub enum SpawnedProbe {
     Real(OpenVpnHandle, str, u64)
-    Dummy(u64, u64)
+    Dummy(u64, u64, u64)
 }
 
 /// Consume a SpawnedProbe, killing any real process. Used by test layers
@@ -593,7 +600,7 @@ pub fn spawned_probe_discard(move probe: SpawnedProbe)
             kill_graceful(move handle)
             vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
         }
-        .Dummy(_expected, _timeout_ns) => {
+        .Dummy(_expected, _timeout_ns, _deadline) => {
         }
     }
 }
@@ -614,7 +621,7 @@ pub fn spawned_probe_kill_now(move probe: SpawnedProbe)
             kill_now(move handle)
             vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
         }
-        .Dummy(_expected, _timeout_ns) => {
+        .Dummy(_expected, _timeout_ns, _deadline) => {
         }
     }
 }
@@ -685,7 +692,7 @@ pub fn monitor_probe(
                 _ => .Ok(false)
             }
         }
-        .Dummy(expected, _timeout_ns) => .Ok(expected != 0u64),
+        .Dummy(expected, _timeout_ns, _deadline) => .Ok(expected != 0u64),
     }
 }
 
@@ -717,6 +724,117 @@ pub fn test_openvpn_config(
     monitor_probe(probe, cancel)
 }
 
+/// The outcome of a single non-blocking poll round.
+///
+/// A poll round never blocks: it reads whatever output is ready within a
+/// short slice, checks whether the process has exited, and returns either
+/// the final result (`Done`) or the still-running probe (`Running`) for the
+/// next round. The scan loop polls all probes round-robin so no probe
+/// blocks the others.
+pub enum PollOutcome {
+    /// The probe finished; this is the final result.
+    Done(Result<bool, TestError>)
+    /// The probe is still running; the probe is returned for the next poll.
+    Running(SpawnedProbe)
+}
+
+/// Map a `MonitorOutcome` to a probe `Result`: `Success` → `Ok(true)`,
+/// `LocalError` → `Err(.Local)`, everything else → `Ok(false)`.
+fn monitor_outcome_to_result(outcome: MonitorOutcome) -> Result<bool, TestError> {
+    match outcome {
+        .LocalError { reason } => {
+            .Err(.Local { message: "local OpenVPN failure: $reason; relay history preserved".clone() })
+        }
+        .Success => .Ok(true)
+        _ => .Ok(false)
+    }
+}
+
+/// Poll a spawned probe once, non-blockingly.
+///
+/// Unlike `monitor_probe` (which blocks until the probe finishes), this
+/// returns immediately after one short read slice + exit check. The caller
+/// (`scan_bounded`) polls all probes round-robin, so no probe blocks the
+/// others — this is the key to real concurrency beyond the 64-worker cap.
+///
+/// Returns `.Done(result)` when the probe finished (success, failure, or
+/// local error), or `.Running(probe)` when the probe is still alive and the
+/// caller should poll it again in the next round.
+pub fn poll_probe(
+    move probe: SpawnedProbe,
+    cancel: std.tasks.CancelToken,
+) -> PollOutcome
+    needs {
+        std.sys.Clock,
+        std.sys.Process,
+        std.tasks.Tasks,
+        vmate_blood.core.system.killer.ProcessKiller,
+        vmate_blood.core.system.killer.ProcessRegistry,
+    } {
+    match move probe {
+        .Real(handle, config_path, _timeout_ns) => {
+            // Cancel: kill immediately and report as not-success.
+            if std.tasks.CancelToken.is_cancelled(cancel) {
+                let child_pid = handle.pid
+                kill_now(move handle)
+                vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
+                return .Done(.Ok(false))
+            }
+            // Read whatever output is ready within a short slice.
+            let lines = read_lines_nb(mut handle)
+            for line in lines {
+                match test_outcome_of(line) {
+                    .Some(o) => {
+                        let child_pid = handle.pid
+                        kill_graceful(move handle)
+                        vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
+                        return .Done(monitor_outcome_to_result(o))
+                    }
+                    .None => {}
+                }
+            }
+            // No decisive line. Check if the process has exited.
+            let wait_result = std.sys.IoChild.try_wait(mut handle.child) catch { e => {
+                let _e = e
+                .None
+            } }
+            match wait_result {
+                .Some(_) => {
+                    // Process exited: drain output, then kill/reap and return.
+                    let remaining = read_lines_nb(mut handle)
+                    for line in remaining {
+                        match test_outcome_of(line) {
+                            .Some(o) => {
+                                let child_pid = handle.pid
+                                kill_graceful(move handle)
+                                vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
+                                return .Done(monitor_outcome_to_result(o))
+                            }
+                            .None => {}
+                        }
+                    }
+                    // Exited without success.
+                    let child_pid = handle.pid
+                    kill_graceful(move handle)
+                    vmate_blood.core.system.killer.ProcessRegistry.unregister(child_pid)
+                    .Done(.Ok(false))
+                }
+                .None => .Running(SpawnedProbe.Real(handle, config_path, _timeout_ns))
+            }
+        }
+        .Dummy(expected, _timeout_ns, deadline) => {
+            if std.tasks.CancelToken.is_cancelled(cancel) {
+                return .Done(.Ok(false))
+            }
+            let now = std.sys.Clock.now()
+            if now >= deadline {
+                return .Done(.Ok(expected != 0u64))
+            }
+            .Running(SpawnedProbe.Dummy(expected, _timeout_ns, deadline))
+        }
+    }
+}
+
 /// The OpenVPN binary the tester runs.
 const DEFAULT_OPENVPN_BIN: str = "openvpn"
 
@@ -741,6 +859,12 @@ pub shareable service VpnTester default VpnTester.Live {
     fn spawn(config_path: str, timeout_ns: u64) -> Result<SpawnedProbe, TestError>;
     /// Monitor a spawned probe to completion, then kill and reap it.
     fn monitor(move spawned: SpawnedProbe, cancel: std.tasks.CancelToken) -> Result<bool, TestError>;
+    /// Poll a spawned probe once, non-blockingly.
+    ///
+    /// Returns `.Done(result)` when the probe finished, or `.Running(probe)`
+    /// when the probe is still alive. The scan loop polls all probes
+    /// round-robin so no probe blocks the others.
+    fn poll(move spawned: SpawnedProbe, cancel: std.tasks.CancelToken) -> PollOutcome;
     /// The OpenVPN binary the tester runs.
     fn binary() -> str;
     /// Set the OpenVPN binary the tester runs.
@@ -779,6 +903,10 @@ pub layer VpnTester.Live: VpnTester
 
     fn monitor(move spawned: SpawnedProbe, cancel: std.tasks.CancelToken) -> Result<bool, TestError> {
         monitor_probe(spawned, cancel)
+    }
+
+    fn poll(move spawned: SpawnedProbe, cancel: std.tasks.CancelToken) -> PollOutcome {
+        poll_probe(spawned, cancel)
     }
 
     fn binary() -> str {
